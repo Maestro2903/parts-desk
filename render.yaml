@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: parts-desk-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: api
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    envVars:
+      - { key: DATABASE_URL, sync: false }
+      - { key: ANTHROPIC_API_KEY, sync: false }
+      - { key: STAFF_API_TOKEN, sync: false }
+      - { key: PROXY_SECRET, sync: false }

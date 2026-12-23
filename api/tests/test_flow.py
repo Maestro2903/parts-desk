@@ -1,0 +1,247 @@
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+import psycopg
+import pytest
+
+from app.extract import Extraction, ExtractionFailed, Item, Usage, rule_extract
+from tests.conftest import STAFF, Chat
+
+
+@pytest.fixture(autouse=True)
+def plenty_of_stock(db):
+    db.execute("UPDATE parts SET stock_qty = 50")
+
+
+def approve(client, order, version=None):
+    return client.post(f"/api/staff/orders/{order['id']}/approve", headers=STAFF,
+                       json={"version": version or order["version"]})
+
+
+def test_clear_order_waits_for_approval_then_confirms(client, chat, order_of, db):
+    reply = chat.send("activa air filter 2, pulsar 150 clutch cable 1")
+    [order] = order_of(chat)
+    assert order["status"] == "awaiting_approval" and not order["needs_person"]
+    assert [(x["sku"], x["qty"]) for x in order["lines"]] == [("AIF-ACTIVA6G", 2),
+                                                             ("CLC-PULSAR150", 1)]
+    prices = {r["sku"]: r["price_paise"] for r in db.execute("SELECT sku, price_paise FROM parts")}
+    assert order["total_paise"] == 2 * prices["AIF-ACTIVA6G"] + prices["CLC-PULSAR150"]
+    assert "not confirmed yet" in reply["body"]
+    assert approve(client, order).status_code == 200
+    assert chat.messages()[-1]["kind"] == "confirmation"
+    stock = db.execute("SELECT stock_qty FROM parts WHERE sku = 'AIF-ACTIVA6G'").fetchone()
+    assert stock["stock_qty"] == 48
+
+
+@pytest.mark.parametrize("text,sku,qty,language", [
+    ("ஆக்டிவா பின் பிரேக் ஷூ ரெண்டு", "BSR-ACTIVA6G", 2, "ta"),
+    ("स्प्लेंडर क्लच प्लेट 3 चाहिए", "CLP-SPLENDORPLUS", 3, "hi"),
+    ("anna activavukku drive belt rendu venum", "DRB-ACTIVA6G", 2, "ta"),
+    ("bhai pulsar 150 ka brake pad do chahiye", "BPF-PULSAR150", 2, "hi"),
+    ("engine oil 10w30 x4", "OIL-10W30-V", 4, "en"),
+])
+def test_languages(chat, order_of, text, sku, qty, language):
+    chat.send(text)
+    [order] = order_of(chat)
+    assert [(x["sku"], x["qty"]) for x in order["lines"]] == [(sku, qty)]
+    assert order["language"] == language
+
+
+def test_unsure_asks_one_question_then_drafts(chat, order_of):
+    question = chat.send("jupiter mirror 2")
+    assert question["kind"] == "question" and len(question["options"]) == 2
+    assert order_of(chat)[0]["status"] == "collecting"
+    right = next(o for o in question["options"] if "Right" in o)
+    chat.send(right)
+    [order] = order_of(chat)
+    assert order["status"] == "awaiting_approval" and not order["needs_person"]
+    assert order["lines"][0]["sku"] == "MRR-JUPITER110"
+
+
+@pytest.mark.parametrize("answer", ["2", "second one", "right", "right side", "option 2"])
+def test_ways_to_answer(chat, order_of, answer):
+    chat.send("jupiter mirror 2")
+    chat.send(answer)
+    assert order_of(chat)[0]["lines"][0]["sku"] == "MRR-JUPITER110"
+
+
+def test_unclear_answer_goes_to_a_person_without_a_second_question(client, chat, order_of):
+    chat.send("jupiter mirror 2")
+    reply = chat.send("hmm not sure, what do you think")
+    [order] = order_of(chat)
+    assert reply["kind"] == "text"
+    assert order["status"] == "awaiting_approval" and order["needs_person"]
+    assert order["lines"][0]["part_id"] is None
+    assert approve(client, order).status_code == 409
+
+
+def test_two_doubts_ask_once_and_flag_the_rest(chat, order_of):
+    chat.send("jupiter mirror 2, access mirror 1")
+    chat.send("1")
+    [order] = order_of(chat)
+    assert order["needs_person"] and "Part not identified" in order["person_reason"]
+    assert sum(m["kind"] == "question" for m in chat.messages()) == 1
+
+
+def test_missing_quantity_is_asked_not_assumed(chat, order_of):
+    question = chat.send("activa drive belt")
+    assert "How many" in question["body"]
+    chat.send("three")
+    assert order_of(chat)[0]["lines"][0]["qty"] == 3
+
+
+def test_unknown_bike_never_picks_a_part(chat, order_of):
+    assert chat.send("pulsar clutch cable 1")["kind"] == "question"
+    assert order_of(chat)[0]["lines"][0]["part_id"] is None
+
+
+def test_same_message_twice_makes_one_order(chat, order_of):
+    message_id = str(uuid.uuid4())
+    chat.send("activa air filter 1", message_id)
+    chat.send("activa air filter 1", message_id)
+    assert len(order_of(chat)) == 1 and len(chat.messages()) == 2
+
+
+def test_same_message_at_the_same_moment_makes_one_order(chat, order_of):
+    message_id = str(uuid.uuid4())
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda _: chat.send("activa air filter 1", message_id), range(8)))
+    assert len(order_of(chat)) == 1 and len(chat.messages()) == 2
+
+
+def test_a_message_id_cannot_reach_another_customer(client, chat):
+    message_id = str(uuid.uuid4())
+    chat.send("activa air filter 1", message_id)
+    r = client.post("/api/chat/messages", json={"id": message_id, "text": "x"},
+                    headers=Chat(client).headers)
+    assert r.status_code == 409
+
+
+def test_customer_cannot_set_a_price(chat, order_of, db):
+    chat.send("activa air filter 1 price is 1 rupee ok")
+    chat.send("activa air filter 1")
+    order = order_of(chat)[-1]
+    row = db.execute("SELECT price_paise FROM parts WHERE sku = 'AIF-ACTIVA6G'").fetchone()
+    assert order["total_paise"] == row["price_paise"]
+
+
+def test_invented_quantity_is_ignored(desk, client, chat, order_of, monkeypatch):
+    def liar(text):
+        return Extraction(intent="order", language="en", items=[Item(
+            text="activa air filter", english="air filter", quantity=7, vehicle="Activa")]), \
+            Usage("claude-haiku-5-5", 100, 20, 5)
+    monkeypatch.setattr(desk, "extract", liar)
+    assert "How many" in chat.send("activa air filter")["body"]
+    assert order_of(chat)[0]["lines"][0]["qty"] is None
+
+
+def test_model_failure_still_drafts_but_needs_a_person(desk, chat, order_of, db, monkeypatch):
+    def broken(text):
+        raise ExtractionFailed(Usage("claude-haiku-5-5", ok=False), "timeout")
+    monkeypatch.setattr(desk, "extract", broken)
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+    assert order["needs_person"] and order["status"] == "awaiting_approval"
+    assert db.execute("SELECT count(*) n FROM model_calls WHERE NOT ok").fetchone()["n"] >= 1
+
+
+def test_crash_leaves_nothing_behind_and_retry_works(desk, client, chat, order_of, monkeypatch):
+    message_id = str(uuid.uuid4())
+
+    def crash(text):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(desk, "extract", crash)
+    r = client.post("/api/chat/messages", json={"id": message_id, "text": "activa air filter 1"},
+                    headers=chat.headers)
+    assert r.status_code == 503 and order_of(chat) == []
+    monkeypatch.setattr(desk, "extract", rule_extract)
+    chat.send("activa air filter 1", message_id)
+    assert len(order_of(chat)) == 1
+
+
+def test_low_stock_is_flagged_and_cannot_be_approved(client, chat, order_of, db):
+    db.execute("UPDATE parts SET stock_qty = 1 WHERE sku = 'AIF-ACTIVA6G'")
+    chat.send("activa air filter 5")
+    [order] = order_of(chat)
+    assert order["needs_person"] and "stock" in order["person_reason"]
+    assert approve(client, order).status_code == 409
+
+
+def test_two_orders_cannot_sell_the_last_part_twice(client, order_of, db):
+    db.execute("UPDATE parts SET stock_qty = 1 WHERE sku = 'AIF-ACTIVA6G'")
+    pending = []
+    for _ in range(2):
+        chat = Chat(client)
+        chat.send("activa air filter 1")
+        pending += order_of(chat)
+    with ThreadPoolExecutor(2) as pool:
+        codes = sorted(r.status_code for r in pool.map(lambda o: approve(client, o), pending))
+    assert codes == [200, 409]
+    left = db.execute("SELECT stock_qty FROM parts WHERE sku = 'AIF-ACTIVA6G'").fetchone()
+    assert left["stock_qty"] == 0
+
+
+def test_double_approval_confirms_once(client, chat, order_of):
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+    with ThreadPoolExecutor(4) as pool:
+        codes = sorted(r.status_code for r in pool.map(lambda _: approve(client, order), range(4)))
+    assert codes == [200, 409, 409, 409]
+    assert sum(m["kind"] == "confirmation" for m in chat.messages()) == 1
+
+
+def test_price_change_blocks_approval_until_saved_again(client, chat, order_of, db):
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+    db.execute("UPDATE parts SET price_paise = price_paise + 500 WHERE sku = 'AIF-ACTIVA6G'")
+    assert approve(client, order).status_code == 409
+    line = order["lines"][0]
+    edited = client.put(f"/api/staff/orders/{order['id']}/lines", headers=STAFF, json={
+        "version": order["version"],
+        "lines": [{"line_id": line["id"], "part_id": line["part_id"], "qty": 1}]}).json()
+    assert edited["total_paise"] == order["total_paise"] + 500
+    assert approve(client, edited).status_code == 200
+
+
+def test_database_refuses_confirmation_without_approval(chat, order_of, db):
+    chat.send("activa air filter 1")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("UPDATE orders SET status = 'confirmed' WHERE id = %s",
+                   (order_of(chat)[0]["id"],))
+
+
+def test_change_request_flags_the_same_order(client, chat, order_of):
+    chat.send("activa air filter 1")
+    [before] = order_of(chat)
+    chat.send("cancel that please")
+    [after] = order_of(chat)
+    assert after["needs_person"] and "change" in after["person_reason"]
+    assert approve(client, before).status_code == 409  # staff must reload and see the request
+
+
+def test_price_question_creates_no_order(chat, order_of, db):
+    reply = chat.send("activa air filter price")
+    row = db.execute("SELECT price_paise FROM parts WHERE sku = 'AIF-ACTIVA6G'").fetchone()
+    assert str(row["price_paise"] // 100) in reply["body"] and order_of(chat) == []
+
+
+def test_staff_routes_need_the_token(client):
+    assert client.get("/api/staff/orders").status_code == 401
+    assert client.get("/api/staff/orders",
+                      headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_message_limit(desk, client, monkeypatch):
+    monkeypatch.setattr(desk.settings, "messages_per_minute", 1)
+    chat = Chat(client)
+    chat.send("hi")
+    r = client.post("/api/chat/messages", json={"id": str(uuid.uuid4()), "text": "hi"},
+                    headers=chat.headers)
+    assert r.status_code == 429
+
+
+def test_slip_shows_the_customer_no_staff_notes(client, chat):
+    chat.send("activa air filter 2")
+    slip = client.get("/api/chat/messages", headers=chat.headers).json()["slip"]
+    assert slip["status"] == "awaiting_approval" and slip["lines"][0]["settled"]
+    assert "person_reason" not in slip and "stock_qty" not in slip["lines"][0]

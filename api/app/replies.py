@@ -1,0 +1,107 @@
+"""Everything the customer reads is written here. No model text ever reaches a customer."""
+
+
+def rupees(paise: int) -> str:
+    whole, cents = divmod(paise, 100)
+    digits = str(whole)
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while head:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    return "₹" + ",".join([*groups, tail]) + (f".{cents:02d}" if cents else "")
+
+
+T = {
+    "greeting": {
+        "en": "Hello! Send the part name, your bike model and how many you need.",
+        "ta": "வணக்கம்! பாகத்தின் பெயர், வண்டி மாடல், எத்தனை வேண்டும் என்று அனுப்புங்கள்.",
+        "hi": "नमस्ते! पार्ट का नाम, गाड़ी का मॉडल और कितने चाहिए, लिखकर भेजिए।"},
+    "choice": {
+        "en": 'Which one do you need for "{item}"?',
+        "ta": '"{item}" - இதில் எது வேண்டும்?',
+        "hi": '"{item}" - इनमें से कौन सा चाहिए?'},
+    "quantity": {
+        "en": "How many {item} do you need?",
+        "ta": "{item} எத்தனை வேண்டும்?",
+        "hi": "{item} कितने चाहिए?"},
+    "details": {
+        "en": 'I couldn\'t find "{item}". What is the part name and bike model?',
+        "ta": '"{item}" கிடைக்கவில்லை. பாகத்தின் பெயரும் வண்டி மாடலும் என்ன?',
+        "hi": '"{item}" नहीं मिला। पार्ट का नाम और गाड़ी का मॉडल क्या है?'},
+    "sent": {
+        "en": "Order #{no} is with the shop. It is not confirmed yet.",
+        "ta": "ஆர்டர் #{no} கடைக்கு அனுப்பப்பட்டது. இன்னும் உறுதி ஆகவில்லை.",
+        "hi": "ऑर्डर #{no} दुकान को भेज दिया है। अभी पक्का नहीं हुआ है।"},
+    "total": {"en": "Total: {total}", "ta": "மொத்தம்: {total}", "hi": "कुल: {total}"},
+    "partial_total": {
+        "en": "Total so far: {total}", "ta": "இதுவரை மொத்தம்: {total}",
+        "hi": "अब तक कुल: {total}"},
+    "will_check": {
+        "en": "shop will check", "ta": "கடையில் பார்த்து சொல்வார்கள்",
+        "hi": "दुकान देखकर बताएगी"},
+    "short": {
+        "en": "not enough stock, shop will check", "ta": "போதுமான ஸ்டாக் இல்லை, கடையில் பார்ப்பார்கள்",
+        "hi": "स्टॉक कम है, दुकान देखेगी"},
+    "confirmed": {
+        "en": "Order #{no} is confirmed.", "ta": "ஆர்டர் #{no} உறுதி செய்யப்பட்டது.",
+        "hi": "ऑर्डर #{no} पक्का हो गया है।"},
+    "rejected": {
+        "en": "Sorry, the shop can't take order #{no}.",
+        "ta": "மன்னிக்கவும், ஆர்டர் #{no} கடையால் ஏற்க முடியவில்லை.",
+        "hi": "माफ़ कीजिए, दुकान ऑर्डर #{no} नहीं ले सकती।"},
+    "change_sent": {
+        "en": "I've passed your change for order #{no} to the shop. They will check it.",
+        "ta": "ஆர்டர் #{no} மாற்றத்தை கடைக்கு சொல்லிவிட்டேன். அவர்கள் பார்ப்பார்கள்.",
+        "hi": "ऑर्डर #{no} का बदलाव दुकान को बता दिया है। वे देख लेंगे।"},
+    "no_open_order": {
+        "en": "You have no order waiting right now. Send the parts you need to start one.",
+        "ta": "இப்போது காத்திருக்கும் ஆர்டர் இல்லை. வேண்டிய பாகங்களை அனுப்புங்கள்.",
+        "hi": "अभी कोई ऑर्डर बाकी नहीं है। जो पार्ट चाहिए, लिखकर भेजिए।"},
+    "price": {
+        "en": "{name}: {price} per {unit}, {stock}.", "ta": "{name}: {price}, {stock}.",
+        "hi": "{name}: {price}, {stock}।"},
+    "in_stock": {"en": "in stock", "ta": "ஸ்டாக் உள்ளது", "hi": "स्टॉक में है"},
+    "out_of_stock": {"en": "out of stock", "ta": "ஸ்டாக் இல்லை", "hi": "स्टॉक में नहीं है"},
+    "price_unsure": {
+        "en": "Send the part name with your bike model and I'll check the price.",
+        "ta": "பாகத்தின் பெயரையும் வண்டி மாடலையும் அனுப்புங்கள், விலை பார்க்கிறேன்.",
+        "hi": "पार्ट का नाम और गाड़ी का मॉडल भेजिए, मैं दाम देखता हूँ।"},
+    "waiting": {
+        "en": "Order #{no} is waiting for the shop to approve it.",
+        "ta": "ஆர்டர் #{no} கடையின் ஒப்புதலுக்கு காத்திருக்கிறது.",
+        "hi": "ऑर्डर #{no} दुकान की मंज़ूरी का इंतज़ार कर रहा है।"},
+}
+
+
+def say(key: str, language: str, **values) -> str:
+    return T[key][language].format(**values)
+
+
+def order_lines(order: dict, language: str) -> str:
+    rows = []
+    for line in order["lines"]:
+        name = line["part_name"] or line["raw_text"]
+        if line["part_id"] and line["qty"] and line["stock_ok"]:
+            rows.append(f"{line['qty']} x {name}: {rupees(line['line_total_paise'])}")
+        else:
+            count = f"{line['qty']} x " if line["qty"] else ""
+            reason = "short" if line["part_id"] and line["qty"] else "will_check"
+            rows.append(f"{count}{name}: {say(reason, language)}")
+    return "\n".join(rows)
+
+
+def order_sent(order: dict, language: str) -> str:
+    complete = all(x["part_id"] and x["qty"] and x["stock_ok"] for x in order["lines"])
+    text = f"{order_lines(order, language)}\n"
+    known = sum(x["line_total_paise"] for x in order["lines"]
+                if x["part_id"] and x["qty"] and x["stock_ok"])
+    if known:
+        text += say("total" if complete else "partial_total", language, total=rupees(known)) + "\n"
+    return text + "\n" + say("sent", language, no=order["order_no"])
+
+
+def order_confirmed(order: dict, language: str) -> str:
+    return "\n".join([say("confirmed", language, no=order["order_no"]),
+                      order_lines(order, language),
+                      say("total", language, total=rupees(order["total_paise"]))])

@@ -1,0 +1,64 @@
+# Parts Desk
+
+An agent that takes spare part orders by chat in Tamil, Hindi, English or a mix. It works out the
+parts and quantities, asks one question if it isn't sure, and drafts an order. Shop staff approve
+the order before the customer gets a confirmation.
+
+The shop, prices, stock and customers are all made up.
+
+## Status
+
+| Step | State |
+|---|---|
+| 1. Text orders in a web chat | Works locally, not deployed yet |
+| 2. Staff approval dashboard | Not started (the approval API exists) |
+| 3. Voice notes, comparing speech models on Tamil | Not started |
+| 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
+| 5. WhatsApp number, then photos | Not started |
+| 6. Logs, alerts, results | Not started |
+
+## How a message becomes an order
+
+1. The message is saved under its unique ID. A repeat of the same message stops here.
+2. Claude lists the items, quantities and bike. Its output has no field for price or stock.
+3. Code matches each item to the catalogue and scores the match.
+4. If a line is unclear, the customer gets one question. Anything still unclear goes to staff.
+5. Code adds prices, stock and the total from the database, and the order waits for approval.
+6. Approval checks price and stock again, takes the stock and confirms, all in one transaction.
+
+The database enforces the main rules itself: one order per message, no confirmation without an
+approver, one question per order, and no negative stock.
+
+## Run it
+
+Needs Docker, [uv](https://docs.astral.sh/uv/), Node 24 and pnpm.
+
+```sh
+cp .env.example .env            # set STAFF_API_TOKEN; ANTHROPIC_API_KEY is optional
+docker compose up -d db
+cd api && uv run uvicorn app.main:app --reload
+cd web && pnpm install && pnpm dev    # http://localhost:4321
+```
+
+Without a Claude key, a simple rule-based reader handles messages, and tests always use it.
+
+```sh
+cd api && uv run pytest               # needs the database running
+cd web && pnpm check && pnpm build
+```
+
+## Hosting
+
+- `web/`: Next.js static export, served by a Cloudflare Worker that also forwards `/api`.
+- `api/`: FastAPI and LangGraph in Docker on Render's free plan.
+- Database: PostgreSQL with pgvector on Neon.
+
+Render's free servers sleep after 15 minutes, so the Worker calls `/healthz` every 10 minutes. That
+route doesn't touch the database, which lets Neon sleep.
+
+## Known limits
+
+- Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
+- "Both mirrors" is treated as unclear and asked about.
+- Tamil and Hindi replies need a check by a native speaker.
+- The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

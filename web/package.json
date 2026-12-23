@@ -1,0 +1,39 @@
+{
+  "name": "parts-desk-web",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev": "next dev -p 4321",
+    "build": "next build",
+    "check": "next typegen && tsc --noEmit && tsc --noEmit -p worker",
+    "preview": "wrangler dev",
+    "deploy": "next build && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource/mukta": "^5.3.1",
+    "@fontsource/mukta-malar": "^5.3.1",
+    "@shadcn/react": "^0.3.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
+    "lucide-react": "^1.95.0",
+    "next": "16.5.3",
+    "radix-ui": "^1.9.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

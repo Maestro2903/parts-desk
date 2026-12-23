@@ -1,0 +1,28 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
+
+    database_url: str = "postgresql://parts:parts@localhost:5433/parts"
+    staff_api_token: str = ""
+    proxy_secret: str = ""
+
+    anthropic_api_key: str = ""
+    extract_model: str = "claude-haiku-5-5"
+    cf_account_id: str = ""
+    cf_ai_token: str = ""
+
+    # The demo link is public, so every limit below protects the bill.
+    messages_per_minute: int = 10
+    messages_per_day: int = 60
+    all_messages_per_day: int = 1000
+    model_calls_per_day: int = 500
+    sessions_per_hour_per_ip: int = 20
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

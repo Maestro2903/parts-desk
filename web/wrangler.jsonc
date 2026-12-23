@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "parts-desk",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./out", "run_worker_first": ["/api/*"] },
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "observability": { "enabled": true },
+  // Replaced with the Render address at deploy time.
+  "vars": { "API_URL": "http://localhost:8000" }
+}

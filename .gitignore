@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.dev.vars
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+out/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.wrangler/
+.DS_Store

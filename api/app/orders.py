@@ -1,0 +1,185 @@
+"""Order rules. Every price, stock check and total comes from the parts table in this file."""
+
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+
+MAX_QTY = 100
+
+
+class OrderError(Exception):
+    """A staff action that cannot go ahead. The message is safe to show to staff."""
+
+
+def log_event(conn: Connection, order_id, actor: str, action: str, before=None, after=None) -> None:
+    conn.execute(
+        "INSERT INTO order_events (order_id, actor, action, before, after) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (order_id, actor, action, Jsonb(before) if before is not None else None,
+         Jsonb(after) if after is not None else None))
+
+
+def create_order(conn: Connection, customer_id, message_id, lines: list[dict]) -> str:
+    order_id = conn.execute(
+        "INSERT INTO orders (customer_id, source_message_id) VALUES (%s, %s) RETURNING id",
+        (customer_id, message_id)).fetchone()["id"]
+    for position, line in enumerate(lines, 1):
+        conn.execute("""
+            INSERT INTO order_lines (order_id, position, raw_text, vehicle, part_id, qty,
+                                     match_method, match_score, candidates)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (order_id, position, line["raw_text"], line["vehicle"], line["part_id"], line["qty"],
+             line["method"], line["score"], Jsonb(line["candidates"])))
+    conn.execute("UPDATE messages SET order_id = %s WHERE id = %s", (order_id, message_id))
+    reprice(conn, order_id)
+    return str(order_id)
+
+
+def reprice(conn: Connection, order_id) -> int:
+    """Copy current prices and stock onto the lines, then add up the total."""
+    conn.execute("""
+        UPDATE order_lines l SET
+            unit_price_paise = p.price_paise,
+            stock_ok = p.active AND l.qty IS NOT NULL AND p.stock_qty >= (
+                SELECT coalesce(sum(qty), 0) FROM order_lines
+                WHERE order_id = l.order_id AND part_id = l.part_id)
+        FROM parts p WHERE p.id = l.part_id AND l.order_id = %s""", (order_id,))
+    conn.execute(
+        "UPDATE order_lines SET unit_price_paise = NULL, stock_ok = NULL "
+        "WHERE order_id = %s AND part_id IS NULL", (order_id,))
+    return conn.execute("""
+        UPDATE orders SET updated_at = now(), total_paise = (
+            SELECT coalesce(sum(line_total_paise), 0) FROM order_lines WHERE order_id = %s)
+        WHERE id = %s RETURNING total_paise""", (order_id, order_id)).fetchone()["total_paise"]
+
+
+def submit(conn: Connection, order_id, reasons: list[str]) -> None:
+    """Hand a draft to staff. Anything unresolved is listed as a reason for a person to look."""
+    reprice(conn, order_id)
+    lines = get_lines(conn, order_id)
+    reasons = list(reasons)
+    for line in lines:
+        label = line["raw_text"]
+        if not line["part_id"]:
+            reasons.append(f'Part not identified: "{label}"')
+        elif line["stock_ok"] is False and line["qty"]:
+            reasons.append(f'Not enough stock: "{line["part_name"]}"')
+        if not line["qty"]:
+            reasons.append(f'Quantity missing: "{label}"')
+        elif line["qty"] > MAX_QTY:
+            reasons.append(f'Large quantity: {line["qty"]} of "{label}"')
+    reasons = list(dict.fromkeys(reasons))
+    conn.execute("""
+        UPDATE orders SET status = 'awaiting_approval', needs_person = %s, person_reason = %s,
+                          updated_at = now() WHERE id = %s AND status = 'collecting'""",
+        (bool(reasons), "; ".join(reasons) or None, order_id))
+    log_event(conn, order_id, "agent", "submitted", after=snapshot(conn, order_id))
+
+
+def flag(conn: Connection, order_id, reason: str) -> None:
+    conn.execute("""
+        UPDATE orders SET needs_person = true, version = version + 1, updated_at = now(),
+               person_reason = concat_ws('; ', person_reason, %s::text) WHERE id = %s""",
+        (reason, order_id))
+    log_event(conn, order_id, "agent", "flagged", after={"reason": reason})
+
+
+def get_lines(conn: Connection, order_id) -> list[dict]:
+    return conn.execute("""
+        SELECT l.id::text, l.position, l.raw_text, l.vehicle, l.part_id::text, p.sku,
+               p.name AS part_name, p.unit, p.stock_qty, l.qty, l.unit_price_paise,
+               l.line_total_paise, l.match_method, l.match_score, l.candidates, l.stock_ok
+        FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
+        WHERE l.order_id = %s ORDER BY l.position""", (order_id,)).fetchall()
+
+
+def get_order(conn: Connection, order_id) -> dict | None:
+    order = conn.execute("""
+        SELECT o.id::text, o.order_no, o.customer_id::text, c.name AS customer_name, c.channel,
+               c.language, o.status, o.needs_person, o.person_reason, o.total_paise, o.version,
+               o.approved_at, o.created_at, o.updated_at
+        FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",
+        (order_id,)).fetchone()
+    return {**order, "lines": get_lines(conn, order_id)} if order else None
+
+
+def snapshot(conn: Connection, order_id) -> dict:
+    order = get_order(conn, order_id)
+    return {"status": order["status"], "total_paise": order["total_paise"],
+            "lines": [{"sku": x["sku"], "qty": x["qty"], "unit_price_paise": x["unit_price_paise"]}
+                      for x in order["lines"]]}
+
+
+def _lock_for_staff(conn: Connection, order_id, version: int) -> dict:
+    order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id,)).fetchone()
+    if not order:
+        raise OrderError("Order not found.")
+    if order["status"] != "awaiting_approval":
+        raise OrderError(f"This order is {order['status'].replace('_', ' ')}, so it can't change.")
+    if order["version"] != version:
+        raise OrderError("This order changed since you opened it. Reload and check it again.")
+    return order
+
+
+def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
+    """Confirm an order and take its stock, all or nothing."""
+    order = _lock_for_staff(conn, order_id, version)
+    # Lock parts in a fixed order so two approvals can never block each other.
+    conn.execute("""
+        SELECT id FROM parts WHERE id IN (SELECT part_id FROM order_lines WHERE order_id = %s)
+        ORDER BY id FOR UPDATE""", (order_id,))
+    lines = get_lines(conn, order_id)
+    if not lines or any(not x["part_id"] or not x["qty"] for x in lines):
+        raise OrderError("Choose a part and a quantity for every line first.")
+    before = snapshot(conn, order_id)
+    total = reprice(conn, order_id)
+    if total != order["total_paise"]:
+        raise OrderError("A price changed since this draft. Save the order again to see the new "
+                         "total, then approve.")
+    if any(not x["stock_ok"] for x in get_lines(conn, order_id)):
+        raise OrderError("There isn't enough stock for this order.")
+    conn.execute("""
+        UPDATE parts p SET stock_qty = p.stock_qty - need.qty, updated_at = now()
+        FROM (SELECT part_id, sum(qty) AS qty FROM order_lines WHERE order_id = %s GROUP BY part_id)
+             AS need WHERE p.id = need.part_id""", (order_id,))
+    conn.execute("""
+        UPDATE orders SET status = 'confirmed', approved_by = %s, approved_at = now(),
+               version = version + 1, needs_person = false, updated_at = now() WHERE id = %s""",
+        (staff_id, order_id))
+    log_event(conn, order_id, f"staff:{staff_id}", "approved", before, snapshot(conn, order_id))
+    return get_order(conn, order_id)
+
+
+def reject(conn: Connection, order_id, staff_id, version: int, reason: str) -> dict:
+    _lock_for_staff(conn, order_id, version)
+    before = snapshot(conn, order_id)
+    conn.execute("""
+        UPDATE orders SET status = 'rejected', person_reason = %s, version = version + 1,
+               updated_at = now() WHERE id = %s""", (reason, order_id))
+    log_event(conn, order_id, f"staff:{staff_id}", "rejected", before, {"reason": reason})
+    return get_order(conn, order_id)
+
+
+def edit(conn: Connection, order_id, staff_id, version: int, lines: list[dict]) -> dict:
+    """Replace the lines. Staff choose parts and quantities; prices still come from the table."""
+    _lock_for_staff(conn, order_id, version)
+    before = snapshot(conn, order_id)
+    old = {x["id"]: x for x in get_lines(conn, order_id)}
+    conn.execute("DELETE FROM order_lines WHERE order_id = %s", (order_id,))
+    for position, line in enumerate(lines, 1):
+        part = conn.execute("SELECT name FROM parts WHERE id = %s AND active",
+                            (line["part_id"],)).fetchone()
+        if not part:
+            raise OrderError("One of the chosen parts is not in the catalogue.")
+        source = old.get(line.get("line_id") or "", {})
+        conn.execute("""
+            INSERT INTO order_lines (order_id, position, raw_text, vehicle, part_id, qty,
+                                     match_method, match_score, candidates)
+            VALUES (%s, %s, %s, %s, %s, %s, 'staff', 1, %s)""",
+            (order_id, position, source.get("raw_text", part["name"]), source.get("vehicle"),
+             line["part_id"], line["qty"], Jsonb(source.get("candidates", []))))
+    reprice(conn, order_id)
+    conn.execute("""
+        UPDATE orders SET version = version + 1, needs_person = false, person_reason = NULL
+        WHERE id = %s""", (order_id,))
+    log_event(conn, order_id, f"staff:{staff_id}", "edited", before, snapshot(conn, order_id))
+    return get_order(conn, order_id)
