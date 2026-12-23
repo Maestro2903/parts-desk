@@ -8,9 +8,8 @@
   "scripts": {
     "dev": "next dev -p 4321",
     "build": "next build",
-    "check": "next typegen && tsc --noEmit && tsc --noEmit -p worker",
-    "preview": "wrangler dev",
-    "deploy": "next build && wrangler deploy"
+    "start": "next start -p 4321",
+    "check": "next typegen && tsc --noEmit"
   },
   "dependencies": {
     "@fontsource/mukta": "^5.3.1",
@@ -28,12 +27,10 @@
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261217.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "typescript": "^7.1.2",
-    "wrangler": "^4.177.0"
+    "typescript": "^7.1.2"
   }
 }

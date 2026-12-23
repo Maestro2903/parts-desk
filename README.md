@@ -4,13 +4,15 @@ An agent that takes spare part orders by chat in Tamil, Hindi, English or a mix.
 parts and quantities, asks one question if it isn't sure, and drafts an order. Shop staff approve
 the order before the customer gets a confirmation.
 
+Try it: https://parts-desk-lake.vercel.app
+
 The shop, prices, stock and customers are all made up.
 
 ## Status
 
 | Step | State |
 |---|---|
-| 1. Text orders in a web chat | Works locally, not deployed yet |
+| 1. Text orders in a web chat | Working |
 | 2. Staff approval dashboard | Not started (the approval API exists) |
 | 3. Voice notes, comparing speech models on Tamil | Not started |
 | 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
@@ -49,12 +51,12 @@ cd web && pnpm check && pnpm build
 
 ## Hosting
 
-- `web/`: Next.js static export, served by a Cloudflare Worker that also forwards `/api`.
+- `web/`: Next.js on Vercel. Its `/api` route forwards to the backend.
 - `api/`: FastAPI and LangGraph in Docker on Render's free plan.
+- `keepalive/`: a Cloudflare Worker that calls `/healthz` every 10 minutes, because Render's free
+  servers sleep after 15. Vercel's free schedules can't run that often. The route doesn't touch the
+  database, which lets Neon sleep.
 - Database: PostgreSQL with pgvector on Neon.
-
-Render's free servers sleep after 15 minutes, so the Worker calls `/healthz` every 10 minutes. That
-route doesn't touch the database, which lets Neon sleep.
 
 ## Known limits
 

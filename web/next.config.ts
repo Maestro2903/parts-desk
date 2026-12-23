@@ -1,14 +1,18 @@
 import type { NextConfig } from "next";
 
-// The site is exported as static files and served by the Cloudflare Worker.
-// Only local development needs the proxy, because the Worker handles /api when deployed.
-const config: NextConfig =
-  process.env.NODE_ENV === "development"
-    ? {
-        rewrites: async () => [
-          { source: "/api/:path*", destination: "http://localhost:8000/api/:path*" },
-        ],
-      }
-    : { output: "export" };
+const config: NextConfig = {
+  poweredByHeader: false,
+  headers: async () => [
+    {
+      source: "/:path*",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=()" },
+      ],
+    },
+  ],
+};
 
 export default config;

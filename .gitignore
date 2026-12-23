@@ -12,4 +12,5 @@ out/
 next-env.d.ts
 *.tsbuildinfo
 .wrangler/
+.vercel/
 .DS_Store
