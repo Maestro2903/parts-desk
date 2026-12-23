@@ -180,16 +180,16 @@ def ask(state: State, runtime: Run) -> State:
     conn.execute("""INSERT INTO clarifications (order_id, order_line_id, kind, question, options)
                     VALUES (%s, %s, %s, %s, %s)""",
                  (state["order_id"], line["id"], kind, text, Jsonb(options)))
-    if state["reasons"]:
-        orders.flag(conn, state["order_id"], "; ".join(state["reasons"]))
+    for reason in state["reasons"]:
+        orders.flag(conn, state["order_id"], reason)
     return {"reply": text, "reply_kind": "question", "options": [o["name"] for o in options]}
 
 
 def submit(state: State, runtime: Run) -> State:
     conn = runtime.context.conn
-    earlier = conn.execute("SELECT person_reason FROM orders WHERE id = %s",
-                           (state["order_id"],)).fetchone()["person_reason"]
-    orders.submit(conn, state["order_id"], [*([earlier] if earlier else []), *state["reasons"]])
+    earlier = conn.execute("SELECT person_reasons FROM orders WHERE id = %s",
+                           (state["order_id"],)).fetchone()["person_reasons"]
+    orders.submit(conn, state["order_id"], [*earlier, *state["reasons"]])
     return {"reply": order_sent(orders.get_order(conn, state["order_id"]), state["language"])}
 
 

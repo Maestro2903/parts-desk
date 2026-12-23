@@ -13,7 +13,7 @@ The shop, prices, stock and customers are all made up.
 | Step | State |
 |---|---|
 | 1. Text orders in a web chat | Working |
-| 2. Staff approval dashboard | Not started (the approval API exists) |
+| 2. Staff approval dashboard | Working, at `/shop` |
 | 3. Voice notes, comparing speech models on Tamil | Not started |
 | 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
 | 5. WhatsApp number, then photos | Not started |
@@ -30,6 +30,12 @@ The shop, prices, stock and customers are all made up.
 
 The database enforces the main rules itself: one order per message, no confirmation without an
 approver, one question per order, and no negative stock.
+
+## The shop side
+
+`/shop` is where orders are checked, corrected and approved. Staff sign in with `STAFF_API_TOKEN` and
+see every order. A visitor who hasn't signed in sees only the orders from their own chat, so anyone
+can try both sides. Demo stock refills a day after it was last sold.
 
 ## Run it
 

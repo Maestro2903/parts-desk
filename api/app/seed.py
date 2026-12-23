@@ -127,6 +127,7 @@ def catalogue() -> list[dict]:
 
 
 STAFF_EMAIL = "demo.staff@example.com"
+VISITOR_EMAIL = "demo.visitor@example.com"
 
 
 def seed(conn: Connection) -> int:
@@ -134,6 +135,9 @@ def seed(conn: Connection) -> int:
     conn.execute(
         "INSERT INTO staff (name, email, role) VALUES ('Demo Staff', %s, 'owner') "
         "ON CONFLICT (email) DO NOTHING", (STAFF_EMAIL,))
+    conn.execute(
+        "INSERT INTO staff (name, email) VALUES ('Visitor trying the shop side', %s) "
+        "ON CONFLICT (email) DO NOTHING", (VISITOR_EMAIL,))
     added = 0
     for p in catalogue():
         row = conn.execute(
@@ -150,4 +154,13 @@ def seed(conn: Connection) -> int:
             cur.executemany(
                 "INSERT INTO part_fitments (part_id, make, model) VALUES (%s, %s, %s)",
                 [(row["id"], make, model) for make, model in p["fitments"]])
+    with conn.cursor() as cur:
+        cur.executemany("UPDATE parts SET demo_stock_qty = %(stock)s WHERE sku = %(sku)s "
+                        "AND demo_stock_qty IS DISTINCT FROM %(stock)s", catalogue())
     return added
+
+
+def refill(conn: Connection) -> None:
+    """Put back demo stock a day after it was last sold, so the demo never runs dry."""
+    conn.execute("UPDATE parts SET stock_qty = demo_stock_qty, updated_at = now() "
+                 "WHERE stock_qty < demo_stock_qty AND updated_at < now() - interval '1 day'")

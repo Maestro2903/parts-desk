@@ -34,6 +34,8 @@
   --rule: #cfb95c;
   --ink: #25337f;
   --serial: #ab2417;
+  --look: #8a4b00;
+  --look-soft: #fdeccd;
 }
 
 @theme inline {
@@ -66,11 +68,28 @@
   --color-rule: var(--rule);
   --color-ink: var(--ink);
   --color-serial: var(--serial);
+  --color-look: var(--look);
+  --color-look-soft: var(--look-soft);
 }
 
 @utility scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--input) transparent;
+}
+
+/* A bill-book page: torn along the top, with the white original showing underneath. */
+@utility sheet {
+  position: relative;
+  background: var(--paper);
+  filter: drop-shadow(0 1px 1px rgb(22 33 31 / 0.16));
+  mask:
+    radial-gradient(circle at 6px 0, #0000 3px, #000 3.5px) 0 0 / 12px 12px repeat-x,
+    linear-gradient(#000 0 0) 0 12px / 100% calc(100% - 12px) no-repeat;
+}
+
+/* Nuts, washers and springs, drawn faintly behind the chat. */
+@utility thread {
+  background: var(--thread) url("/thread.svg") 0 0 / 180px;
 }
 
 @layer base {

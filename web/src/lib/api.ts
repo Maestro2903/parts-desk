@@ -33,15 +33,72 @@ export type Part = {
   sku: string;
   name: string;
   brand: string;
+  category: Category;
   unit: string;
   price_paise: number;
   stock_qty: number;
 };
 
+export type Category =
+  "brakes" | "cables" | "engine" | "filters" | "drive" | "body" | "electrical" | "oils" | "tyres";
+
+export type OrderStatus = "awaiting_approval" | "confirmed" | "rejected";
+
+export type QueueOrder = {
+  id: string;
+  order_no: number;
+  customer_name: string;
+  status: OrderStatus;
+  needs_person: boolean;
+  total_paise: number;
+  created_at: string;
+  items: string[] | null;
+};
+
+export type Queue = {
+  orders: QueueOrder[];
+  counts: Partial<Record<OrderStatus | "collecting", number>>;
+};
+
+export type ShopLine = {
+  id: string;
+  raw_text: string;
+  vehicle: string | null;
+  part_id: string | null;
+  sku: string | null;
+  part_name: string | null;
+  unit: string | null;
+  stock_qty: number | null;
+  qty: number | null;
+  unit_price_paise: number | null;
+  line_total_paise: number | null;
+  match_method: string;
+  candidates: { part_id: string; sku: string; name: string; score: number }[];
+  stock_ok: boolean | null;
+};
+
+export type ShopOrder = {
+  id: string;
+  order_no: number;
+  customer_name: string;
+  language: "en" | "ta" | "hi";
+  status: OrderStatus;
+  needs_person: boolean;
+  notes: string[];
+  total_paise: number;
+  version: number;
+  created_at: string;
+  lines: ShopLine[];
+};
+
+export type ShopMessage = ChatMessage & { about_this_order: boolean };
+export type LineEdit = { line_id: string | null; part_id: string | null; qty: number | null };
+
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -67,6 +124,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(
       detail ?? "The shop's server isn't answering. Try again in a minute.",
       response.status,
+      body?.code,
     );
   }
   return response.json();
@@ -109,5 +167,39 @@ export const sendMessage = (after: number, id: string, text: string) => chat(aft
 export const loadParts = () =>
   call<{ parts: Part[] }>("/api/parts?limit=200").then((found) => found.parts);
 
-const money = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+// The shop side. Staff are known by a cookie; a visitor only by their own chat.
+const shop = <T>(path: string, method = "GET", body?: unknown) =>
+  call<T>(`/api/staff/${path}`, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { "X-Chat-Session": localStorage.getItem(KEY) ?? "" },
+  });
+
+export const whoAmI = () => shop<{ name: string; scope: "own" | "shop" }>("me");
+export const loadQueue = (status: OrderStatus) => shop<Queue>(`orders?status=${status}`);
+export const loadOrder = (id: string) =>
+  shop<{ order: ShopOrder; messages: ShopMessage[] }>(`orders/${id}`);
+export const saveLines = (order: ShopOrder, lines: LineEdit[]) =>
+  shop<ShopOrder>(`orders/${order.id}/lines`, "PUT", { version: order.version, lines });
+export const approveOrder = (order: ShopOrder) =>
+  shop<ShopOrder>(`orders/${order.id}/approve`, "POST", { version: order.version });
+export const declineOrder = (order: ShopOrder, reason: string) =>
+  shop<ShopOrder>(`orders/${order.id}/reject`, "POST", { version: order.version, reason });
+export const signIn = (password: string) =>
+  call("/api/staff-session", { method: "POST", body: JSON.stringify({ password }) });
+export const signOut = () => call("/api/staff-session", { method: "DELETE" });
+
+const money = new Intl.NumberFormat("en-IN", {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
 export const rupees = (paise: number) => `₹${money.format(paise / 100)}`;
+
+const clock = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
+const day = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
+export const time = (iso: string) => clock.format(new Date(iso));
+/** Time today, otherwise the date. */
+export const when = (iso: string) => {
+  const date = new Date(iso);
+  return date.toDateString() === new Date().toDateString() ? clock.format(date) : day.format(date);
+};

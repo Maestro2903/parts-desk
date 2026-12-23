@@ -1,20 +1,21 @@
-// Forwards /api/* to the backend, so its address and shared secret stay on the server.
-const API_URL = process.env.API_URL ?? "http://localhost:8000";
-const PROXY_SECRET = process.env.PROXY_SECRET;
+import { cookies } from "next/headers";
+import { API_URL, backendHeaders, STAFF_COOKIE } from "@/lib/backend";
 
 // A sleeping backend can take about a minute to wake.
 export const maxDuration = 90;
 
+// Forwards /api/* to the backend, so its address and shared secret stay on the server.
 async function forward(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  const headers = new Headers();
+  const headers = new Headers(backendHeaders(request));
   for (const name of ["content-type", "x-chat-session", "authorization"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  // Vercel sets x-real-ip itself and overwrites anything a visitor sends.
-  headers.set("x-visitor-ip", request.headers.get("x-real-ip") ?? "unknown");
-  if (PROXY_SECRET) headers.set("x-proxy-secret", PROXY_SECRET);
+  if (url.pathname.startsWith("/api/staff/") && !headers.has("authorization")) {
+    const password = (await cookies()).get(STAFF_COOKIE)?.value;
+    if (password) headers.set("authorization", `Bearer ${password}`);
+  }
 
   try {
     const answer = await fetch(new URL(url.pathname + url.search, API_URL), {

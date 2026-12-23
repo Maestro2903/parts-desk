@@ -11,7 +11,7 @@ const NOTE: Record<Slip["status"], string> = {
 
 const BLANK_ROWS = 4;
 
-export function OrderSlip({ slip }: { slip: Slip | null }) {
+export function OrderSlip({ slip, children }: { slip: Slip | null; children?: React.ReactNode }) {
   const lines = slip?.lines ?? [];
   const settled = lines.filter((line) => line.settled);
   const total = settled.reduce((sum, line) => sum + (line.line_total_paise ?? 0), 0);
@@ -20,10 +20,7 @@ export function OrderSlip({ slip }: { slip: Slip | null }) {
     slip?.status === "confirmed" ? "Confirmed" : slip?.status === "rejected" ? "Declined" : null;
 
   return (
-    <section
-      aria-label="Order slip"
-      className="relative bg-paper px-5 pt-4 pb-8 text-ink shadow-[0_1px_2px_rgb(22_33_31/0.18)]"
-    >
+    <section aria-label="Order slip" className="sheet px-5 pt-6 pb-5 text-ink">
       <header className="flex items-baseline justify-between gap-4">
         <h2 className="text-xl font-bold">Order slip</h2>
         <p className="text-xl font-bold text-serial tabular-nums">
@@ -93,19 +90,22 @@ export function OrderSlip({ slip }: { slip: Slip | null }) {
         </tfoot>
       </table>
 
-      <p className="mt-3 max-w-[34ch] text-[0.9375rem]" aria-live="polite">
-        {slip ? NOTE[slip.status] : "Your order is written here as you chat."}
-      </p>
-      {stamp && (
-        <p
-          className={cn(
-            "stamp absolute right-5 bottom-3 border-[3px] px-3 py-0.5 text-xl font-bold",
-            stamp === "Confirmed" ? "border-primary text-primary" : "border-serial text-serial",
-          )}
-        >
-          {stamp}
+      <div className="mt-3 flex min-h-12 items-center justify-between gap-4">
+        <p className="max-w-[34ch] text-[0.9375rem] leading-snug" aria-live="polite">
+          {slip ? NOTE[slip.status] : "Your order is written here as you chat."}
         </p>
-      )}
+        {stamp && (
+          <p
+            className={cn(
+              "stamp shrink-0 border-[3px] px-3 py-0.5 text-xl font-bold",
+              stamp === "Confirmed" ? "border-primary text-primary" : "border-serial text-serial",
+            )}
+          >
+            {stamp}
+          </p>
+        )}
+      </div>
+      {children}
     </section>
   );
 }

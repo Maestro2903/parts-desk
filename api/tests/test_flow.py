@@ -79,7 +79,7 @@ def test_two_doubts_ask_once_and_flag_the_rest(chat, order_of):
     chat.send("jupiter mirror 2, access mirror 1")
     chat.send("1")
     [order] = order_of(chat)
-    assert order["needs_person"] and "Part not identified" in order["person_reason"]
+    assert order["needs_person"] and "Part not identified" in str(order["person_reasons"])
     assert sum(m["kind"] == "question" for m in chat.messages()) == 1
 
 
@@ -163,7 +163,7 @@ def test_low_stock_is_flagged_and_cannot_be_approved(client, chat, order_of, db)
     db.execute("UPDATE parts SET stock_qty = 1 WHERE sku = 'AIF-ACTIVA6G'")
     chat.send("activa air filter 5")
     [order] = order_of(chat)
-    assert order["needs_person"] and "stock" in order["person_reason"]
+    assert order["needs_person"] and "stock" in str(order["person_reasons"])
     assert approve(client, order).status_code == 409
 
 
@@ -215,7 +215,7 @@ def test_change_request_flags_the_same_order(client, chat, order_of):
     [before] = order_of(chat)
     chat.send("cancel that please")
     [after] = order_of(chat)
-    assert after["needs_person"] and "change" in after["person_reason"]
+    assert after["needs_person"] and "change" in str(after["person_reasons"])
     assert approve(client, before).status_code == 409  # staff must reload and see the request
 
 
@@ -223,6 +223,68 @@ def test_price_question_creates_no_order(chat, order_of, db):
     reply = chat.send("activa air filter price")
     row = db.execute("SELECT price_paise FROM parts WHERE sku = 'AIF-ACTIVA6G'").fetchone()
     assert str(row["price_paise"] // 100) in reply["body"] and order_of(chat) == []
+
+
+def put(client, order, lines, headers=STAFF):
+    return client.put(f"/api/staff/orders/{order['id']}/lines", headers=headers,
+                      json={"version": order["version"], "lines": lines})
+
+
+def test_staff_can_save_an_unfinished_order(client, chat, order_of):
+    chat.send("jupiter mirror 2, access mirror 1")
+    chat.send("no idea")
+    [order] = order_of(chat)
+    first, second = order["lines"]
+    pick = first["candidates"][0]["part_id"]
+    saved = put(client, order, [{"line_id": first["id"], "part_id": pick, "qty": 2},
+                                {"line_id": second["id"], "part_id": None, "qty": 1}]).json()
+    assert saved["lines"][0]["part_id"] == pick and saved["needs_person"]
+    assert any("Unclear answer" in n for n in saved["notes"])
+    assert approve(client, saved).status_code == 409
+    line = saved["lines"][1]
+    done = put(client, saved, [
+        {"line_id": saved["lines"][0]["id"], "part_id": pick, "qty": 2},
+        {"line_id": line["id"], "part_id": line["candidates"][0]["part_id"], "qty": 1}]).json()
+    assert approve(client, done).status_code == 200
+
+
+def test_editing_keeps_the_customers_change_request(client, chat, order_of):
+    chat.send("activa air filter 1")
+    chat.send("cancel that please")
+    [order] = order_of(chat)
+    line = order["lines"][0]
+    saved = put(client, order, [{"line_id": line["id"], "part_id": line["part_id"],
+                                 "qty": 3}]).json()
+    assert "change" in saved["notes"][0] and saved["needs_person"]
+
+
+def test_visitor_sees_and_approves_only_their_own_orders(client, chat, order_of):
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+    other = Chat(client)
+    path = f"/api/staff/orders/{order['id']}"
+    assert client.get("/api/staff/orders", headers=other.headers).json()["orders"] == []
+    assert client.get(path, headers=other.headers).status_code == 404
+    assert put(client, order, [{"part_id": None, "qty": 1}], other.headers).status_code == 404
+    for action in ("approve", "reject"):
+        r = client.post(f"{path}/{action}", headers=other.headers,
+                        json={"version": order["version"], "reason": "x"})
+        assert r.status_code == 404
+    assert client.get("/api/staff/me", headers=chat.headers).json()["scope"] == "own"
+    mine = client.get("/api/staff/orders", headers=chat.headers).json()
+    assert [o["id"] for o in mine["orders"]] == [order["id"]]
+    r = client.post(f"{path}/approve", headers=chat.headers, json={"version": order["version"]})
+    assert r.status_code == 200
+
+
+def test_stock_refills_after_a_day(client, db):
+    from app.seed import refill
+    db.execute("UPDATE parts SET stock_qty = 0, updated_at = now() - interval '2 days' "
+               "WHERE sku = 'HRN-12-L'")
+    db.execute("UPDATE parts SET stock_qty = 0, updated_at = now() WHERE sku = 'CLT-500-V'")
+    refill(db)
+    left = {r["sku"]: r["stock_qty"] for r in db.execute("SELECT sku, stock_qty FROM parts")}
+    assert left["HRN-12-L"] > 0 and left["CLT-500-V"] == 0
 
 
 def test_staff_routes_need_the_token(client):
@@ -244,4 +306,4 @@ def test_slip_shows_the_customer_no_staff_notes(client, chat):
     chat.send("activa air filter 2")
     slip = client.get("/api/chat/messages", headers=chat.headers).json()["slip"]
     assert slip["status"] == "awaiting_approval" and slip["lines"][0]["settled"]
-    assert "person_reason" not in slip and "stock_qty" not in slip["lines"][0]
+    assert "person_reasons" not in slip and "stock_qty" not in slip["lines"][0]

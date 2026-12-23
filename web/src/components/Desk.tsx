@@ -1,14 +1,14 @@
 "use client";
 
-
 import { cn } from "cn";
-import { Check, CheckCheck, SendHorizontal } from "lucide-react";
+import { SendHorizontal, Store } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChatLine } from "@/components/ChatLine";
 import { OrderSlip } from "@/components/OrderSlip";
 import { PartsList } from "@/components/PartsList";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { Message, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -43,8 +43,6 @@ const VIEWS: { id: View; label: string }[] = [
   { id: "slip", label: "Order slip" },
   { id: "parts", label: "Parts" },
 ];
-
-const clock = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
 
 export default function Desk() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -172,27 +170,39 @@ export default function Desk() {
         )}
       >
         <header className="flex shrink-0 items-center justify-between gap-4 bg-card px-4 py-3 lg:bg-primary lg:text-primary-foreground">
-          <div className="min-w-0">
-            <h1 className="text-lg leading-tight font-bold">Parts Desk</h1>
-            <p className="text-sm leading-tight text-muted-foreground lg:text-primary-foreground/85">
-              Demo spare parts shop. No real orders are placed.
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-paper text-ink">
+              <Store className="size-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-lg leading-tight font-bold">Parts Desk</h1>
+              <p className="text-sm leading-tight text-muted-foreground lg:text-primary-foreground/85">
+                Demo shop. No real orders are placed.
+              </p>
+            </div>
           </div>
-          {!empty && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={sending}
-              onClick={startAgain}
-              className="text-sm lg:hover:bg-white/15 lg:hover:text-primary-foreground"
+          <div className="flex shrink-0 items-center">
+            <Link
+              href="/shop"
+              className="hidden h-11 items-center rounded-md px-3 text-sm font-medium outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white lg:flex"
             >
-              New chat
-            </Button>
-          )}
+              Shop counter
+            </Link>
+            {!empty && (
+              <Button
+                variant="ghost"
+                disabled={sending}
+                onClick={startAgain}
+                className="h-11 shrink-0 lg:hover:bg-white/15 lg:hover:text-primary-foreground"
+              >
+                New chat
+              </Button>
+            )}
+          </div>
         </header>
 
         <MessageScrollerProvider autoScroll>
-          <MessageScroller className="flex-1">
+          <MessageScroller className="thread flex-1">
             <MessageScrollerViewport>
               <MessageScrollerContent
                 role="log"
@@ -200,7 +210,7 @@ export default function Desk() {
                 className="gap-1.5 px-3 py-4 sm:px-6"
               >
                 {empty && (
-                  <MessageScrollerItem className="mt-auto">
+                  <MessageScrollerItem className="mt-auto rounded-lg bg-card p-5 sm:max-w-xl">
                     <h2 className="text-2xl leading-tight font-bold text-balance">
                       Order bike and scooter parts by message
                     </h2>
@@ -215,7 +225,7 @@ export default function Desk() {
                             variant="outline"
                             lang={example.lang}
                             onClick={() => send(example.text)}
-                            className="h-auto min-h-11 justify-start bg-card px-3.5 py-2 text-left text-base font-normal whitespace-normal"
+                            className="h-auto min-h-11 justify-start rounded-2xl rounded-br-sm border-transparent bg-sent px-3.5 py-2 text-left text-base font-normal whitespace-normal shadow-none hover:bg-sent/70"
                           >
                             {example.text}
                           </Button>
@@ -231,7 +241,7 @@ export default function Desk() {
                     messageId={String(message.seq)}
                     className={message.direction === "in" ? "mt-2.5 first:mt-auto" : undefined}
                   >
-                    <Line
+                    <ChatLine
                       // The options are shown as buttons, so only the question itself is needed.
                       text={message.options.length ? message.body.split("\n")[0] : message.body}
                       mine={message.direction === "in"}
@@ -258,7 +268,7 @@ export default function Desk() {
 
                 {pending && (
                   <MessageScrollerItem messageId={pending.id} className="mt-2.5 first:mt-auto">
-                    <Line text={pending.text} mine read={false} />
+                    <ChatLine text={pending.text} mine read={false} />
                     {pending.error ? (
                       <div
                         role="alert"
@@ -349,16 +359,26 @@ export default function Desk() {
       </main>
 
       <aside
-        className={cn(
-          "min-h-0 flex-1 flex-col gap-5 lg:flex",
-          view === "chat" ? "hidden" : "flex",
-        )}
+        className={cn("min-h-0 flex-1 flex-col gap-5 lg:flex", view === "chat" ? "hidden" : "flex")}
       >
         <div
-          className={cn("shrink-0 lg:block lg:max-h-[60%] lg:overflow-y-auto",
-            view === "parts" ? "hidden" : "min-h-0 overflow-y-auto p-4 lg:p-0")}
+          className={cn(
+            "shrink-0 lg:block lg:max-h-[60%] lg:overflow-y-auto",
+            view === "parts" ? "hidden" : "min-h-0 overflow-y-auto p-4 lg:p-0",
+          )}
         >
-          <OrderSlip slip={slip} />
+          <OrderSlip slip={slip}>
+            {slip && slip.status !== "collecting" && (
+              <Link
+                href="/shop"
+                className="mt-4 flex h-11 items-center justify-center rounded-md border-2 border-ink font-semibold outline-none hover:bg-ink hover:text-paper focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2"
+              >
+                {slip.status === "awaiting_approval"
+                  ? "Now approve it as the shop"
+                  : "See it from the shop's side"}
+              </Link>
+            )}
+          </OrderSlip>
         </div>
         <div
           className={cn(
@@ -370,45 +390,5 @@ export default function Desk() {
         </div>
       </aside>
     </div>
-  );
-}
-
-function Line(props: {
-  text: string;
-  mine: boolean;
-  time?: string;
-  read: boolean;
-  important?: boolean;
-}) {
-  const Tick = props.read ? CheckCheck : Check;
-  return (
-    <Message align={props.mine ? "end" : "start"}>
-      <MessageContent>
-        <Bubble
-          align={props.mine ? "end" : "start"}
-          variant="secondary"
-          className="max-w-[85%] sm:max-w-[70%]"
-        >
-          <BubbleContent
-            className={cn(
-              "px-3 py-1.5 text-base leading-snug whitespace-pre-line",
-              props.mine ? "rounded-tr-sm bg-sent!" : "rounded-tl-sm",
-              props.important && "border-primary",
-            )}
-          >
-            {props.text}
-            <span className="float-right mt-1.5 ml-3 flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-              {props.time && clock.format(new Date(props.time))}
-              {props.mine && (
-                <>
-                  <Tick className="size-3.5" aria-hidden="true" />
-                  <span className="sr-only">{props.read ? "Read" : "Sending"}</span>
-                </>
-              )}
-            </span>
-          </BubbleContent>
-        </Bubble>
-      </MessageContent>
-    </Message>
   );
 }

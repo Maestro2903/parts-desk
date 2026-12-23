@@ -5,7 +5,8 @@ import secrets
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from typing import Annotated
+from dataclasses import dataclass
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -17,7 +18,7 @@ from .config import Settings, get_settings
 from .db import make_pool, migrate
 from .embeddings import fill_missing, make_embedder
 from .extract import make_extractor
-from .seed import STAFF_EMAIL, seed
+from .seed import STAFF_EMAIL, VISITOR_EMAIL, refill, seed
 from .service import Desk, LimitReached
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -39,8 +40,16 @@ class Rejection(Decision):
 
 class EditLine(BaseModel):
     line_id: UUID | None = None
-    part_id: UUID
-    qty: int = Field(ge=1, le=9999)
+    part_id: UUID | None
+    qty: int | None = Field(ge=1, le=9999)
+
+
+@dataclass
+class ShopUser:
+    id: str
+    name: str
+    # Set for a visitor trying the shop side: they can only reach their own demo orders.
+    customer_id: str | None = None
 
 
 class Edit(Decision):
@@ -101,7 +110,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     @app.exception_handler(orders.OrderError)
     async def cannot(_, error: orders.OrderError):
-        return JSONResponse({"detail": str(error)}, 409)
+        return JSONResponse({"detail": str(error), "code": error.code}, 409)
 
     def desk(request: Request) -> Desk:
         return request.app.state.desk
@@ -116,22 +125,36 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             raise HTTPException(401, "This chat has expired. Reload the page to start a new one.")
         return row
 
-    def staff_member(d: Annotated[Desk, Depends(desk)],
-                     authorization: Annotated[str, Header()] = "") -> str:
+    def shop_user(d: Annotated[Desk, Depends(desk)],
+                  authorization: Annotated[str, Header()] = "",
+                  x_chat_session: Annotated[str, Header(max_length=100)] = "") -> ShopUser:
         expected = f"Bearer {settings.staff_api_token}"
-        if not settings.staff_api_token or not hmac.compare_digest(
-                authorization.encode(), expected.encode()):
-            raise HTTPException(401, "Staff sign-in needed.")
+        signed_in = settings.staff_api_token and hmac.compare_digest(
+            authorization.encode(), expected.encode())
+        if authorization and not signed_in:
+            raise HTTPException(401, "That password isn't right.")
+        customer = None if signed_in else session_customer(d, x_chat_session)
         with d.pool.connection() as conn:
-            row = conn.execute("SELECT id FROM staff WHERE email = %s AND active",
-                               (STAFF_EMAIL,)).fetchone()
+            row = conn.execute("SELECT id::text, name FROM staff WHERE email = %s AND active",
+                               (STAFF_EMAIL if signed_in else VISITOR_EMAIL,)).fetchone()
         if not row:
             raise HTTPException(403, "This staff account is turned off.")
-        return str(row["id"])
+        return ShopUser(row["id"], row["name"], str(customer["id"]) if customer else None)
+
+    def reachable(order_id: UUID, d: Annotated[Desk, Depends(desk)],
+                  user: Annotated[ShopUser, Depends(shop_user)]) -> UUID:
+        """Every route for one order goes through here, so scope can't be forgotten."""
+        with d.pool.connection() as conn:
+            row = conn.execute("SELECT customer_id::text FROM orders WHERE id = %s",
+                               (order_id,)).fetchone()
+        if not row or (user.customer_id and row["customer_id"] != user.customer_id):
+            raise HTTPException(404, "Order not found.")
+        return order_id
 
     DeskDep = Annotated[Desk, Depends(desk)]
     Customer = Annotated[dict, Depends(session_customer)]
-    Staff = Annotated[str, Depends(staff_member)]
+    Shop = Annotated[ShopUser, Depends(shop_user)]
+    OrderId = Annotated[UUID, Depends(reachable)]
 
     @app.get("/healthz")
     def health():
@@ -156,6 +179,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         if len(recent) >= settings.sessions_per_hour_per_ip:
             raise LimitReached("Too many new chats from this connection. Try again in an hour.")
         recent.append(now)
+        with d.pool.connection() as conn:
+            refill(conn)
         token = secrets.token_urlsafe(24)
         d.customer("web", hashlib.sha256(token.encode()).hexdigest(),
                    f"Visitor {secrets.randbelow(9000) + 1000}")
@@ -199,26 +224,57 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 ORDER BY name LIMIT %(n)s""",
                 {"s": f"%{search[:60]}%", "n": max(1, min(limit, 200))}).fetchall()}
 
+    @app.get("/api/staff/me")
+    def me(user: Shop):
+        return {"name": user.name, "scope": "own" if user.customer_id else "shop"}
+
     @app.get("/api/staff/orders")
-    def list_orders(d: DeskDep, _: Staff, status: str = "awaiting_approval"):
+    def list_orders(d: DeskDep, user: Shop,
+                    status: Literal["awaiting_approval", "confirmed", "rejected"]
+                    = "awaiting_approval"):
+        scope = {"c": user.customer_id, "s": status}
         with d.pool.connection() as conn:
-            ids = conn.execute("SELECT id FROM orders WHERE status = %s ORDER BY created_at DESC "
-                               "LIMIT 100", (status,)).fetchall()
-            return {"orders": [orders.get_order(conn, r["id"]) for r in ids]}
+            counts = conn.execute("""
+                SELECT status, count(*) AS n FROM orders
+                WHERE (%(c)s::uuid IS NULL OR customer_id = %(c)s::uuid) GROUP BY status""",
+                scope).fetchall()
+            rows = conn.execute("""
+                SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
+                       o.total_paise, o.created_at, o.approved_at,
+                       (SELECT array_agg(coalesce(p.name, l.raw_text) ORDER BY l.position)
+                        FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
+                        WHERE l.order_id = o.id) AS items
+                FROM orders o JOIN customers c ON c.id = o.customer_id
+                WHERE o.status = %(s)s AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
+                ORDER BY o.created_at DESC LIMIT 100""", scope).fetchall()
+        return {"orders": rows, "counts": {r["status"]: r["n"] for r in counts}}
+
+    @app.get("/api/staff/orders/{order_id}")
+    def one_order(order_id: OrderId, d: DeskDep):
+        with d.pool.connection() as conn:
+            order = orders.get_order(conn, order_id)
+            chat = conn.execute("""
+                SELECT * FROM (
+                    SELECT seq, external_id, direction, kind, body, options, status, created_at,
+                           coalesce(order_id = %(o)s, false) AS about_this_order
+                    FROM messages WHERE customer_id = %(c)s ORDER BY seq DESC LIMIT 60) recent
+                ORDER BY seq""", {"o": order_id, "c": order["customer_id"]}).fetchall()
+        return {"order": order, "messages": chat}
 
     @app.post("/api/staff/orders/{order_id}/approve")
-    def approve(order_id: UUID, body: Decision, d: DeskDep, staff: Staff):
-        return d.approve(order_id, staff, body.version)
+    def approve(order_id: OrderId, body: Decision, d: DeskDep, user: Shop):
+        return d.approve(order_id, user.id, body.version)
 
     @app.post("/api/staff/orders/{order_id}/reject")
-    def reject(order_id: UUID, body: Rejection, d: DeskDep, staff: Staff):
-        return d.reject(order_id, staff, body.version, body.reason)
+    def reject(order_id: OrderId, body: Rejection, d: DeskDep, user: Shop):
+        return d.reject(order_id, user.id, body.version, body.reason)
 
     @app.put("/api/staff/orders/{order_id}/lines")
-    def edit(order_id: UUID, body: Edit, d: DeskDep, staff: Staff):
-        lines = [{"line_id": str(x.line_id) if x.line_id else None, "part_id": str(x.part_id),
-                  "qty": x.qty} for x in body.lines]
-        return d.edit(order_id, staff, body.version, lines)
+    def edit(order_id: OrderId, body: Edit, d: DeskDep, user: Shop):
+        lines = [{"line_id": str(x.line_id) if x.line_id else None,
+                  "part_id": str(x.part_id) if x.part_id else None, "qty": x.qty}
+                 for x in body.lines]
+        return d.edit(order_id, user.id, body.version, lines)
 
     return app
 
