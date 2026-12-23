@@ -307,3 +307,44 @@ def test_slip_shows_the_customer_no_staff_notes(client, chat):
     slip = client.get("/api/chat/messages", headers=chat.headers).json()["slip"]
     assert slip["status"] == "awaiting_approval" and slip["lines"][0]["settled"]
     assert "person_reasons" not in slip and "stock_qty" not in slip["lines"][0]
+
+
+def test_order_history_names_who_did_what(client, chat, order_of):
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+    approve(client, order)
+    events = client.get(f"/api/staff/orders/{order['id']}", headers=STAFF).json()["events"]
+    assert [(e["action"], e["actor"]) for e in events] == [("submitted", "Parts Desk"),
+                                                           ("approved", "Demo Staff")]
+
+
+def test_search_finds_orders_and_treats_symbols_as_text(client, chat, order_of):
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+
+    def search(q):
+        found = client.get("/api/staff/orders", headers=chat.headers, params={"search": q}).json()
+        return [o["order_no"] for o in found["orders"]]
+    assert search(str(order["order_no"])) == [order["order_no"]] == search("air filter")
+    assert search("clutch") == search("%") == search("_") == []
+
+
+def test_summary_counts_and_hides_model_cost_from_visitors(client, chat, order_of):
+    before = client.get("/api/staff/summary", headers=STAFF).json()["totals"]
+    chat.send("activa air filter 1")
+    [order] = order_of(chat)
+    approve(client, order)
+    after = client.get("/api/staff/summary", headers=STAFF).json()
+    assert after["totals"]["value_7d"] == before["value_7d"] + order["total_paise"]
+    assert len(after["days"]) == 14 and after["days"][-1]["confirmed"] >= 1
+    assert after["model"] is not None
+    assert client.get("/api/staff/summary", headers=chat.headers).json()["model"] is None
+
+
+def test_only_staff_can_change_stock_and_price(client, chat, db):
+    part = db.execute("SELECT id FROM parts WHERE sku = 'HRN-12-L'").fetchone()["id"]
+    path = f"/api/staff/parts/{part}"
+    assert client.patch(path, json={"stock_qty": 1}, headers=chat.headers).status_code == 403
+    assert client.patch(path, json={"stock_qty": -1}, headers=STAFF).status_code == 422
+    saved = client.patch(path, json={"stock_qty": 7}, headers=STAFF).json()
+    assert saved["stock_qty"] == 7 and saved["price_paise"] == 22000

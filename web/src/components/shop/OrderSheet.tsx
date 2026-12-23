@@ -1,7 +1,9 @@
+import NumberFlow from "@number-flow/react";
 import { cn } from "cn";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { Minus, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PartPicker } from "@/components/shop/PartPicker";
+import { Status } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { rupees, when, type LineEdit, type Part, type ShopLine, type ShopOrder } from "@/lib/api";
 
-const LANGUAGE = { en: "English", ta: "Tamil", hi: "Hindi" };
+export const LANGUAGE = { en: "English", ta: "Tamil", hi: "Hindi" };
 const REASONS = [
   "Out of stock",
   "We don't sell this part",
@@ -26,228 +28,228 @@ const asEdit = (line: ShopLine): LineEdit => ({
   qty: line.qty,
 });
 
+/** Why an order can't be approved yet, or null when it can. */
+export const blockerFor = (order: ShopOrder) => {
+  const unfinished = order.lines.filter((line) => !line.part_id || !line.qty).length;
+  const short = order.lines.filter((line) => line.part_id && line.qty && !line.stock_ok).length;
+  if (unfinished) {
+    return `${unfinished === 1 ? "One line still needs" : `${unfinished} lines still need`} a part or quantity.`;
+  }
+  if (short) return `Not enough stock for ${short === 1 ? "one line" : `${short} lines`}.`;
+  return null;
+};
+
 export function OrderSheet(props: {
   order: ShopOrder;
   parts: Part[];
   busy: boolean;
   error: string | null;
+  declining: boolean;
+  setDeclining: (open: boolean) => void;
   onSave: (lines: LineEdit[]) => void;
   onApprove: () => void;
   onDecline: (reason: string) => void;
   onNext: (() => void) | null;
 }) {
   const { order, busy } = props;
-  const [declining, setDeclining] = useState(false);
   const open = order.status === "awaiting_approval";
   const edits = order.lines.map(asEdit);
   const change = (index: number, patch: Partial<LineEdit>) =>
     props.onSave(edits.map((edit, i) => (i === index ? { ...edit, ...patch } : edit)));
-
-  const unfinished = order.lines.filter((line) => !line.part_id || !line.qty).length;
-  const short = order.lines.filter((line) => line.part_id && line.qty && !line.stock_ok).length;
-  const blocker = unfinished
-    ? `${unfinished === 1 ? "One line still needs" : `${unfinished} lines still need`} a part or quantity.`
-    : short
-      ? `Not enough stock for ${short === 1 ? "one line" : `${short} lines`}. Lower the quantity or change the part.`
-      : null;
+  const blocker = blockerFor(order);
+  const partial = order.lines.some((line) => !line.part_id || !line.qty);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
         <article
           aria-label={`Order ${order.order_no}`}
-          className="sheet mx-auto max-w-3xl px-5 pt-7 pb-6 text-ink sm:px-7"
+          className="mx-auto max-w-2xl px-4 py-5 sm:px-7 sm:py-7"
         >
-          <header className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-2xl leading-tight font-bold">{order.customer_name}</h2>
-              <p className="text-[0.9375rem]">
-                Ordered {when(order.created_at)}, replies in {LANGUAGE[order.language]}
-              </p>
-            </div>
-            <p className="text-2xl leading-tight font-bold whitespace-nowrap text-serial tabular-nums">
-              No. {order.order_no}
-            </p>
+          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h2 className="text-2xl leading-tight font-semibold">Order {order.order_no}</h2>
+            <Status status={order.status} look={order.needs_person} />
           </header>
+          <p className="mt-1 text-muted-foreground">
+            {order.customer_name}, {when(order.created_at)}. Writes in {LANGUAGE[order.language]}.
+          </p>
 
           {open && order.notes.length > 0 && (
-            <div className="mt-4 rounded-md bg-look-soft px-4 py-3 text-look">
-              <h3 className="font-bold">Check before you approve</h3>
-              <ul className="mt-0.5 space-y-0.5 leading-snug">
-                {order.notes.map((note) => (
-                  <li key={note}>{note}</li>
-                ))}
-              </ul>
+            <div className="mt-5 flex gap-3 rounded-xl bg-look-soft px-4 py-3 text-look">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <div>
+                <h3 className="font-semibold">Check before you approve</h3>
+                <ul className="leading-relaxed">
+                  {order.notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
 
-          <ul className="mt-5 border-t border-rule">
-            {order.lines.map((line, index) => (
-              <li key={line.id} className="border-b border-rule py-4">
-                {line.match_method !== "staff" || line.raw_text !== line.part_name ? (
-                  <p className="mb-1.5 leading-snug wrap-anywhere">
-                    Customer wrote <q className="font-semibold">{line.raw_text}</q>
-                    {line.vehicle &&
-                      !line.raw_text
-                        .toLowerCase()
-                        .includes(line.vehicle.split(" ")[0].toLowerCase()) && (
-                        <> for {line.vehicle}</>
+          <div className="mt-6 rounded-2xl shadow-card">
+            <ul>
+              {order.lines.map((line, index) => {
+                const short = Boolean(line.part_id && line.qty && !line.stock_ok);
+                return (
+                  <li key={line.id} className="border-b px-4 py-4 sm:px-5">
+                    {line.match_method !== "staff" || line.raw_text !== line.part_name ? (
+                      <p className="mb-0.5 text-[0.8125rem] leading-relaxed wrap-anywhere text-muted-foreground">
+                        Asked for <q>{line.raw_text}</q>
+                        {line.vehicle &&
+                          !line.raw_text
+                            .toLowerCase()
+                            .includes(line.vehicle.split(" ")[0].toLowerCase()) &&
+                          ` for ${line.vehicle}`}
+                      </p>
+                    ) : null}
+                    <div className="flex items-center justify-between gap-4">
+                      {open ? (
+                        <PartPicker
+                          parts={props.parts}
+                          name={line.part_name}
+                          disabled={busy}
+                          onPick={(part) => change(index, { part_id: part.id })}
+                        />
+                      ) : (
+                        <p className="py-1.5 text-[0.9375rem] font-medium">
+                          {line.part_name ?? "No part chosen"}
+                        </p>
                       )}
-                  </p>
-                ) : null}
-                <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2.5 sm:grid-cols-[1fr_auto_6.5rem]">
-                  <div className="col-span-2 sm:col-span-1">
-                    {open ? (
-                      <PartPicker
-                        parts={props.parts}
-                        name={line.part_name}
-                        disabled={busy}
-                        onPick={(part) => change(index, { part_id: part.id })}
-                      />
-                    ) : (
-                      <p className="font-semibold">{line.part_name ?? "No part chosen"}</p>
+                      <p className="shrink-0 text-[0.9375rem] font-medium tabular-nums">
+                        {line.line_total_paise ? rupees(line.line_total_paise) : ""}
+                      </p>
+                    </div>
+                    {open && !line.part_id && line.candidates.length > 0 && (
+                      <div className="mt-2.5 mb-1 flex flex-wrap items-center gap-2">
+                        {line.candidates.map((candidate) => (
+                          <Button
+                            key={candidate.part_id}
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => change(index, { part_id: candidate.part_id })}
+                            className="h-auto min-h-8 py-1 text-left whitespace-normal"
+                          >
+                            {candidate.name}
+                          </Button>
+                        ))}
+                      </div>
                     )}
-                  </div>
-                  {open ? (
-                    <Quantity
-                      key={`${line.id}-${line.qty}`}
-                      name={line.part_name ?? line.raw_text}
-                      qty={line.qty}
-                      disabled={busy}
-                      onChange={(qty) => change(index, { qty })}
-                    />
-                  ) : (
-                    <p className="tabular-nums">
-                      {line.qty} x {rupees(line.unit_price_paise ?? 0)}
-                    </p>
-                  )}
-                  <p className="text-right text-lg font-bold tabular-nums">
-                    {line.line_total_paise ? rupees(line.line_total_paise) : ""}
-                  </p>
-                </div>
-
-                {open && !line.part_id && line.candidates.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <span className="text-[0.9375rem]">Close matches:</span>
-                    {line.candidates.map((candidate) => (
-                      <button
-                        key={candidate.part_id}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => change(index, { part_id: candidate.part_id })}
-                        className="min-h-9 rounded-full border border-ink/50 px-3 text-left text-[0.9375rem] outline-none hover:bg-ink hover:text-paper focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60"
+                    <div className="mt-1 flex min-h-9 items-center gap-2">
+                      <p
+                        className={cn(
+                          "mr-auto text-[0.8125rem] text-muted-foreground tabular-nums",
+                          short && "font-medium text-destructive",
+                        )}
                       >
-                        {candidate.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
+                        {line.part_id
+                          ? open
+                            ? `${rupees(line.unit_price_paise ?? 0)} each, ${line.stock_qty ? `${line.stock_qty} in stock` : "out of stock"}`
+                            : `${line.qty} x ${rupees(line.unit_price_paise ?? 0)}`
+                          : ""}
+                      </p>
+                      {open && (
+                        <Quantity
+                          key={`${line.id}-${line.qty}`}
+                          name={line.part_name ?? line.raw_text}
+                          qty={line.qty}
+                          disabled={busy}
+                          onChange={(qty) => change(index, { qty })}
+                        />
+                      )}
+                      {open && order.lines.length > 1 && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={busy}
+                          onClick={() => props.onSave(edits.filter((_, i) => i !== index))}
+                          aria-label={`Remove ${line.part_name ?? line.raw_text}`}
+                          className="-mr-2 text-muted-foreground"
+                        >
+                          <X aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex min-h-15 items-center justify-between gap-4 rounded-b-2xl bg-muted/60 px-4 py-2.5 sm:px-5">
+              {open ? (
+                <PartPicker
+                  adding
+                  parts={props.parts}
+                  name={null}
+                  disabled={busy}
+                  onPick={(part) =>
+                    props.onSave([...edits, { line_id: null, part_id: part.id, qty: 1 }])
+                  }
+                />
+              ) : (
+                <p className="font-medium">Total</p>
+              )}
+              <p className="flex items-baseline gap-3">
                 {open && (
-                  <div className="mt-1 flex min-h-9 items-center justify-between gap-3 text-[0.9375rem]">
-                    <p
-                      className={cn(
-                        line.part_id && line.qty && !line.stock_ok && "font-semibold text-serial",
-                      )}
-                    >
-                      {line.part_id
-                        ? `${rupees(line.unit_price_paise ?? 0)} each, ${line.stock_qty ? `${line.stock_qty} in stock` : "out of stock"}`
-                        : ""}
-                    </p>
-                    {order.lines.length > 1 && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => props.onSave(edits.filter((_, i) => i !== index))}
-                        className="flex h-9 items-center gap-1.5 rounded-md px-2 outline-none hover:bg-ink/8 focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60"
-                      >
-                        <Trash2 className="size-4" aria-hidden="true" />
-                        Remove
-                        <span className="sr-only">{line.part_name ?? line.raw_text}</span>
-                      </button>
-                    )}
-                  </div>
+                  <span className="text-muted-foreground">
+                    {partial ? "Total so far" : "Total"}
+                  </span>
                 )}
-              </li>
-            ))}
-          </ul>
-
-          {open && (
-            <div className="mt-2 -ml-3">
-              <PartPicker
-                adding
-                parts={props.parts}
-                name={null}
-                disabled={busy}
-                onPick={(part) =>
-                  props.onSave([...edits, { line_id: null, part_id: part.id, qty: 1 }])
-                }
-              />
+                <NumberFlow
+                  value={order.total_paise / 100}
+                  locales="en-IN"
+                  format={{
+                    style: "currency",
+                    currency: "INR",
+                    maximumFractionDigits: 2,
+                    trailingZeroDisplay: "stripIfInteger",
+                  }}
+                  className="text-xl font-semibold tabular-nums"
+                />
+              </p>
             </div>
-          )}
-
-          <div className="mt-4 flex items-end justify-between gap-4">
-            <p className="text-xl font-bold">{unfinished ? "Total so far" : "Total"}</p>
-            <p className={cn("text-3xl font-bold tabular-nums", busy && "opacity-50")}>
-              {rupees(order.total_paise)}
-            </p>
           </div>
-
-          {!open && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-              <p>
-                {order.status === "confirmed"
-                  ? `The customer has been told in ${LANGUAGE[order.language]}.`
-                  : `Declined: ${order.notes.join(", ")}. The customer has been told.`}
-              </p>
-              <p
-                className={cn(
-                  "stamp border-[3px] px-4 py-1 text-2xl font-bold",
-                  order.status === "confirmed"
-                    ? "border-primary text-primary"
-                    : "border-serial text-serial",
-                )}
-              >
-                {order.status === "confirmed" ? "Confirmed" : "Declined"}
-              </p>
-            </div>
-          )}
         </article>
       </div>
 
-      <footer className="shrink-0 border-t bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:px-6">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-end gap-x-4 gap-y-2">
+      <footer className="shrink-0 border-t px-4 py-3 sm:px-7">
+        <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-end gap-x-4 gap-y-2.5">
           <p
             aria-live="polite"
             className={cn(
-              "min-w-48 flex-1 text-[0.9375rem] leading-snug",
+              "min-w-40 flex-1 text-[0.8125rem] leading-snug text-muted-foreground",
               props.error && "text-destructive",
             )}
           >
             {props.error ??
-              (open ? (blocker ?? "Approving takes the stock and tells the customer.") : "")}
+              (open
+                ? (blocker ?? `The customer is told in ${LANGUAGE[order.language]}.`)
+                : order.status === "confirmed"
+                  ? `The customer has been told in ${LANGUAGE[order.language]}.`
+                  : `Declined: ${order.notes.join(", ")}. The customer has been told.`)}
           </p>
           {open ? (
             <div className="flex w-full gap-2 sm:w-auto">
               <Button
                 variant="outline"
                 disabled={busy}
-                onClick={() => setDeclining(true)}
-                className="h-11 px-5 text-base"
+                onClick={() => props.setDeclining(true)}
+                className="h-10"
               >
                 Decline
               </Button>
               <Button
                 disabled={busy || blocker !== null}
                 onClick={props.onApprove}
-                className="h-11 flex-1 px-6 text-base font-semibold tabular-nums sm:flex-none"
+                className="h-10 flex-1 px-5 tabular-nums sm:flex-none"
               >
                 Approve {rupees(order.total_paise)}
               </Button>
             </div>
           ) : (
             props.onNext && (
-              <Button onClick={props.onNext} className="h-11 px-6 text-base font-semibold">
+              <Button autoFocus onClick={props.onNext} className="h-10 px-5">
                 Next order
               </Button>
             )
@@ -255,11 +257,11 @@ export function OrderSheet(props: {
         </div>
       </footer>
 
-      <Dialog open={declining} onOpenChange={setDeclining}>
-        <DialogContent className="bg-card">
+      <Dialog open={props.declining} onOpenChange={props.setDeclining}>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-xl">Decline order {order.order_no}?</DialogTitle>
-            <DialogDescription className="text-base">
+            <DialogTitle className="text-lg">Decline order {order.order_no}?</DialogTitle>
+            <DialogDescription>
               The customer is told the shop can't take it. The reason is only for your records.
             </DialogDescription>
           </DialogHeader>
@@ -268,9 +270,9 @@ export function OrderSheet(props: {
               <Button
                 key={reason}
                 variant="outline"
-                className="h-11 justify-start text-base"
+                className="h-11 justify-start"
                 onClick={() => {
-                  setDeclining(false);
+                  props.setDeclining(false);
                   props.onDecline(reason);
                 }}
               >
@@ -300,12 +302,12 @@ function Quantity(props: {
   });
   const step = (by: number) => setText(String(Math.max(1, (Number(text) || 0) + by)));
   const button =
-    "grid size-11 place-items-center outline-none hover:bg-ink/10 focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-40";
+    "grid size-9 place-items-center text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-40";
   return (
     <div
       className={cn(
-        "flex w-fit overflow-hidden rounded-md border border-ink/35 bg-white/45",
-        !props.qty && "border-2 border-serial",
+        "flex overflow-hidden rounded-lg shadow-control",
+        !props.qty && "ring-2 ring-look",
       )}
     >
       <button
@@ -314,7 +316,7 @@ function Quantity(props: {
         disabled={props.disabled || Number(text) <= 1}
         onClick={() => step(-1)}
       >
-        <Minus className="size-4" aria-hidden="true" />
+        <Minus className="size-3.5" aria-hidden="true" />
         <span className="sr-only">One less {props.name}</span>
       </button>
       <input
@@ -324,10 +326,10 @@ function Quantity(props: {
         disabled={props.disabled}
         aria-label={`Quantity of ${props.name}`}
         onChange={(event) => setText(event.target.value.replace(/\D/g, "").slice(0, 4))}
-        className="w-11 bg-transparent text-center text-lg font-bold tabular-nums outline-none focus-visible:bg-white"
+        className="w-9 bg-transparent text-center text-base font-medium tabular-nums outline-none focus-visible:bg-accent sm:text-sm"
       />
       <button type="button" className={button} disabled={props.disabled} onClick={() => step(1)}>
-        <Plus className="size-4" aria-hidden="true" />
+        <Plus className="size-3.5" aria-hidden="true" />
         <span className="sr-only">One more {props.name}</span>
       </button>
     </div>

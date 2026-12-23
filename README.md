@@ -31,11 +31,18 @@ The shop, prices, stock and customers are all made up.
 The database enforces the main rules itself: one order per message, no confirmation without an
 approver, one question per order, and no negative stock.
 
-## The shop side
+## The pages
 
-`/shop` is where orders are checked, corrected and approved. Staff sign in with `STAFF_API_TOKEN` and
-see every order. A visitor who hasn't signed in sees only the orders from their own chat, so anyone
-can try both sides. Demo stock refills a day after it was last sold.
+- `/` shows how a message becomes an order.
+- `/chat` is the customer's side. The order appears in the chat as a bill and turns yellow once the shop confirms it.
+- `/shop` is where orders are checked, corrected and approved. `/shop/overview` has sales, best sellers and low
+  stock. `/shop/stock` is where staff change prices and counts.
+
+Staff sign in with `STAFF_API_TOKEN` and see every order. A visitor who hasn't signed in sees only the orders from
+their own chat, can't edit stock, and gets shop totals with no customer details. Demo stock refills a day after it
+was last sold.
+
+Shortcuts on `/shop`: arrows or J/K to move, Cmd+Enter to approve, D to decline, / to search, Cmd+K to go anywhere.
 
 ## Run it
 

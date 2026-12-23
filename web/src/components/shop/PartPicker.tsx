@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ChevronsUpDown, Plus } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import { useState } from "react";
 import { CATEGORIES, CATEGORY_IDS } from "@/components/categories";
 import {
@@ -37,29 +37,30 @@ export function PartPicker(props: {
       <PopoverTrigger
         disabled={props.disabled}
         className={cn(
-          "flex min-h-11 items-center gap-2 rounded-md text-left font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-60",
+          "-mx-2 flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-left font-medium transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent",
           props.adding
-            ? "px-3 hover:bg-ink/8"
-            : "w-full justify-between border border-ink/35 bg-white/45 px-3 py-1.5 leading-snug hover:bg-white/80",
-          !props.adding && !props.name && "border-2 border-serial text-serial",
+            ? "text-muted-foreground hover:text-foreground"
+            : "text-[0.9375rem] leading-snug",
+          !props.adding && !props.name && "mx-0 bg-look-soft px-3 text-look hover:bg-look-soft",
         )}
       >
         {props.adding && <Plus className="size-4 shrink-0" aria-hidden="true" />}
-        {props.adding ? "Add a part" : (props.name ?? "Choose a part")}
-        {!props.adding && (
-          <ChevronsUpDown className="size-4 shrink-0 opacity-60" aria-hidden="true" />
-        )}
+        {props.adding ? "Add a part" : (props.name ?? "Choose the part")}
+        {!props.adding && <ChevronDown className="size-4 shrink-0 opacity-50" aria-hidden="true" />}
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[min(26rem,calc(100vw-2rem))] p-0">
+      <PopoverContent align="start" className="w-[min(27rem,calc(100vw-2rem))] p-0">
         <Command filter={everyWord}>
-          <CommandInput placeholder="Search by part, bike or number" className="h-11 text-base" />
-          <CommandList className="max-h-80">
+          <CommandInput
+            placeholder="Search by part, bike or number"
+            className="h-11 text-base sm:text-sm"
+          />
+          <CommandList className="max-h-80 p-1">
             <CommandEmpty>No part matches that.</CommandEmpty>
-            {CATEGORY_IDS.map((id) => {
-              const list = props.parts.filter((part) => part.category === id);
-              return (
-                <CommandGroup key={id} heading={CATEGORIES[id].label}>
-                  {list.map((part) => (
+            {CATEGORY_IDS.map((id) => (
+              <CommandGroup key={id} heading={CATEGORIES[id].label}>
+                {props.parts
+                  .filter((part) => part.category === id)
+                  .map((part) => (
                     <CommandItem
                       key={part.id}
                       value={`${part.name} ${part.brand} ${part.sku}`}
@@ -67,20 +68,19 @@ export function PartPicker(props: {
                         setOpen(false);
                         props.onPick(part);
                       }}
-                      className="items-baseline justify-between gap-3 text-base"
+                      className="justify-between gap-4 py-2"
                     >
                       <span className="min-w-0">
-                        {part.name}{" "}
-                        <span className="text-sm text-muted-foreground">
-                          {part.stock_qty ? `${part.stock_qty} in stock` : "out of stock"}
+                        <span className="block leading-snug font-medium">{part.name}</span>
+                        <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
+                          {part.stock_qty ? `${part.stock_qty} in stock` : "Out of stock"}
                         </span>
                       </span>
                       <span className="shrink-0 tabular-nums">{rupees(part.price_paise)}</span>
                     </CommandItem>
                   ))}
-                </CommandGroup>
-              );
-            })}
+              </CommandGroup>
+            ))}
           </CommandList>
         </Command>
       </PopoverContent>

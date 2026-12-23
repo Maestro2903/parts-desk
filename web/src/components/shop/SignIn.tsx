@@ -15,10 +15,10 @@ export function SignIn(props: { open: boolean; onClose: () => void; onDone: () =
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={props.open} onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent className="bg-card">
+      <DialogContent>
         <DialogHeader>
-          <DialogTitle className="text-xl">Staff sign in</DialogTitle>
-          <DialogDescription className="text-base">
+          <DialogTitle className="text-lg">Staff sign in</DialogTitle>
+          <DialogDescription>
             Staff see every order. Without signing in you only see your own.
           </DialogDescription>
         </DialogHeader>
@@ -39,7 +39,7 @@ export function SignIn(props: { open: boolean; onClose: () => void; onDone: () =
             }
           }}
         >
-          <label className="grid gap-1.5 font-semibold">
+          <label className="grid gap-1.5 font-medium">
             Staff password
             <input
               type="password"
@@ -47,7 +47,7 @@ export function SignIn(props: { open: boolean; onClose: () => void; onDone: () =
               required
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="h-11 rounded-md border border-input px-3 font-normal outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="h-10 rounded-lg bg-muted px-3 text-base font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </label>
           {error && (
@@ -55,7 +55,7 @@ export function SignIn(props: { open: boolean; onClose: () => void; onDone: () =
               {error}
             </p>
           )}
-          <Button type="submit" disabled={busy} className="h-11 text-base font-semibold">
+          <Button type="submit" disabled={busy} className="h-11 font-medium">
             {busy ? "Signing in" : "Sign in"}
           </Button>
         </form>

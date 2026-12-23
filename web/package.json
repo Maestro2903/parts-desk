@@ -12,8 +12,8 @@
     "check": "next typegen && tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource/mukta": "^5.3.1",
-    "@fontsource/mukta-malar": "^5.3.1",
+    "@fontsource-variable/google-sans": "^5.3.5",
+    "@number-flow/react": "^0.6.2",
     "@shadcn/react": "^0.3.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -21,10 +21,13 @@
     "cn": "^0.5.2",
     "lucide-react": "^1.95.0",
     "next": "16.5.3",
+    "next-themes": "^0.4.6",
     "radix-ui": "^1.9.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "recharts": "3.8.0",
     "server-only": "^0.0.1",
+    "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5"
   },

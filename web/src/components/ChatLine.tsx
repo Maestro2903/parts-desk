@@ -1,45 +1,42 @@
 import { cn } from "cn";
 import { Check, CheckCheck } from "lucide-react";
-import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { Message, MessageContent } from "@/components/ui/message";
 import { time } from "@/lib/api";
 
+/** One chat bubble. Bubbles from the same person sit close together with squared-off joins. */
 export function ChatLine(props: {
   text: string;
   mine: boolean;
+  first?: boolean;
+  last?: boolean;
   time?: string;
   read: boolean;
-  important?: boolean;
+  compact?: boolean;
 }) {
+  const { mine, first = true, last = true } = props;
   const Tick = props.read ? CheckCheck : Check;
   return (
-    <Message align={props.mine ? "end" : "start"}>
-      <MessageContent>
-        <Bubble
-          align={props.mine ? "end" : "start"}
-          variant="secondary"
-          className="max-w-[85%] sm:max-w-[70%]"
-        >
-          <BubbleContent
-            className={cn(
-              "px-3 py-1.5 text-base leading-snug whitespace-pre-line",
-              props.mine ? "rounded-tr-sm bg-sent!" : "rounded-tl-sm",
-              props.important && "border-primary",
-            )}
-          >
-            {props.text}
-            <span className="float-right mt-1.5 ml-3 flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-              {props.time && time(props.time)}
-              {props.mine && (
-                <>
-                  <Tick className="size-3.5" aria-hidden="true" />
-                  <span className="sr-only">{props.read ? "Read" : "Sending"}</span>
-                </>
-              )}
-            </span>
-          </BubbleContent>
-        </Bubble>
-      </MessageContent>
-    </Message>
+    <div className={cn("flex", mine ? "justify-end" : "justify-start")}>
+      <div
+        className={cn(
+          "w-fit max-w-[85%] rounded-[1.125rem] px-3.5 py-2 leading-normal wrap-anywhere whitespace-pre-line",
+          props.compact ? "text-[0.875rem]" : "text-[0.9688rem] sm:max-w-[34rem]",
+          mine ? "bg-sent" : "bg-card shadow-[0_0_0_1px_var(--edge)]",
+          mine ? !first && "rounded-tr-md" : !first && "rounded-tl-md",
+          mine ? "rounded-br-md" : "rounded-bl-md",
+          !last && "mb-0",
+        )}
+      >
+        {props.text}
+        <span className="float-right mt-1.5 ml-3 flex items-center gap-1 text-[0.6875rem] leading-none text-muted-foreground tabular-nums">
+          {props.time && time(props.time)}
+          {mine && (
+            <>
+              <Tick className={cn("size-3.5", props.read && "text-brand")} aria-hidden="true" />
+              <span className="sr-only">{props.read ? "Read" : "Sending"}</span>
+            </>
+          )}
+        </span>
+      </div>
+    </div>
   );
 }

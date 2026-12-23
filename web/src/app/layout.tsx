@@ -1,21 +1,34 @@
 import type { Metadata, Viewport } from "next";
+import { ThemeProvider } from "next-themes";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Parts Desk: order bike parts by message",
+  title: { default: "Parts Desk: spare parts orders from chat", template: "%s | Parts Desk" },
   description:
-    "Order two-wheeler spare parts by chat in Tamil, Hindi or English. A demo with a made-up shop.",
+    "Customers order bike parts by message in Tamil, Hindi or English. The shop checks and approves every order.",
   icons: { icon: "/icon.svg" },
 };
 
-export const viewport: Viewport = { themeColor: "#0b6b50", viewportFit: "cover" };
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f2f4f3" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0d0c" },
+  ],
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
-        {children}
-        <noscript>This chat needs JavaScript. Turn it on and reload the page.</noscript>
+        <ThemeProvider attribute="class" disableTransitionOnChange>
+          <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+          <Toaster position="bottom-right" mobileOffset={{ bottom: 84 }} />
+        </ThemeProvider>
+        <noscript>Parts Desk needs JavaScript. Turn it on and reload the page.</noscript>
       </body>
     </html>
   );

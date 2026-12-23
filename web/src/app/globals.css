@@ -1,45 +1,85 @@
 @import "tailwindcss";
-@import "@fontsource/mukta/400.css";
-@import "@fontsource/mukta/600.css";
-@import "@fontsource/mukta/700.css";
-@import "@fontsource/mukta-malar/400.css";
-@import "@fontsource/mukta-malar/600.css";
+@import "@fontsource-variable/google-sans/wght.css";
+
+@custom-variant dark (&:is(.dark *));
 
 :root {
   color-scheme: light;
-  --radius: 0.5rem;
-  --background: #e6ebea;
-  --foreground: #16211f;
+  --radius: 0.625rem;
+  --canvas: #f2f4f3;
+  --background: #ffffff;
+  --foreground: #161a18;
   --card: #ffffff;
-  --card-foreground: #16211f;
+  --card-foreground: #161a18;
   --popover: #ffffff;
-  --popover-foreground: #16211f;
-  --primary: #0b6b50;
+  --popover-foreground: #161a18;
+  --primary: #1b1f1d;
   --primary-foreground: #ffffff;
-  --secondary: #ffffff;
-  --secondary-foreground: #16211f;
-  --muted: #eef2f1;
-  --muted-foreground: #53625f;
-  --accent: #e3eeea;
-  --accent-foreground: #16211f;
-  --destructive: #ab2417;
-  --border: #cbd5d2;
-  --input: #a9b7b3;
+  --secondary: #f2f4f3;
+  --secondary-foreground: #161a18;
+  --muted: #f2f4f3;
+  --muted-foreground: #5f6864;
+  --accent: #f0f2f1;
+  --accent-foreground: #161a18;
+  --destructive: #b3261e;
+  --border: #e5e8e6;
+  --input: #cfd5d2;
   --ring: #0b6b50;
-  /* The chat */
-  --thread: #dde5e2;
-  --sent: #cdeedd;
-  /* The order slip: yellow carbon copy, blue ink, red serial number */
-  --paper: #fff2b3;
-  --rule: #cfb95c;
-  --ink: #25337f;
-  --serial: #ab2417;
-  --look: #8a4b00;
-  --look-soft: #fdeccd;
+  --brand: #0b6b50;
+  --look: #96510a;
+  --look-soft: #fdf3e2;
+  --thread: #f6f8f7;
+  --doodle: #dfe6e3;
+  --sent: #d6f0e3;
+  /* The bill: white while it waits, the yellow copy once confirmed */
+  --paper: #fff0a8;
+  --rule: #d9c25a;
+  --ink: #27306b;
+  --serial: #b3261e;
+  --edge: rgb(18 28 24 / 0.09);
+  --lift-card:
+    0 0 0 1px var(--edge), 0 1px 2px -1px rgb(18 28 24 / 0.08), 0 2px 4px rgb(18 28 24 / 0.04);
+  --lift-control: 0 0 0 1px rgb(18 28 24 / 0.12), 0 1px 2px rgb(18 28 24 / 0.08);
+  --lift-flyout:
+    0 0 0 1px var(--edge), 0 4px 8px rgb(18 28 24 / 0.06), 0 12px 32px rgb(18 28 24 / 0.12);
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: #0b0d0c;
+  --background: #141716;
+  --foreground: #eceeed;
+  --card: #141716;
+  --card-foreground: #eceeed;
+  --popover: #1b1f1d;
+  --popover-foreground: #eceeed;
+  --primary: #eceeed;
+  --primary-foreground: #141716;
+  --secondary: #202422;
+  --secondary-foreground: #eceeed;
+  --muted: #1e2220;
+  --muted-foreground: #9ba49f;
+  --accent: #212624;
+  --accent-foreground: #eceeed;
+  --destructive: #ff8f85;
+  --border: #262b29;
+  --input: #3a413e;
+  --ring: #5bc9a3;
+  --brand: #5bc9a3;
+  --look: #f2b562;
+  --look-soft: #2c2214;
+  --thread: #101312;
+  --doodle: #1b201e;
+  --sent: #164235;
+  --paper: #f3df8a;
+  --edge: rgb(255 255 255 / 0.1);
+  --lift-card: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 0.3);
+  --lift-control: 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.4);
+  --lift-flyout: 0 0 0 1px rgb(255 255 255 / 0.13), 0 12px 32px rgb(0 0 0 / 0.55);
 }
 
 @theme inline {
-  --font-sans: "Mukta", "Mukta Malar", system-ui, sans-serif;
+  --font-sans: "Google Sans Variable", system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -68,8 +108,16 @@
   --color-rule: var(--rule);
   --color-ink: var(--ink);
   --color-serial: var(--serial);
+  --color-canvas: var(--canvas);
+  --color-brand: var(--brand);
   --color-look: var(--look);
   --color-look-soft: var(--look-soft);
+  --shadow-card: var(--lift-card);
+  --shadow-control: var(--lift-control);
+  --shadow-flyout: var(--lift-flyout);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-rise: rise 260ms var(--ease-out) both;
+  --animate-skeleton: skeleton 2s -1s infinite linear;
 }
 
 @utility scrollbar-thin {
@@ -77,19 +125,40 @@
   scrollbar-color: var(--input) transparent;
 }
 
-/* A bill-book page: torn along the top, with the white original showing underneath. */
-@utility sheet {
-  position: relative;
-  background: var(--paper);
-  filter: drop-shadow(0 1px 1px rgb(22 33 31 / 0.16));
-  mask:
-    radial-gradient(circle at 6px 0, #0000 3px, #000 3.5px) 0 0 / 12px 12px repeat-x,
-    linear-gradient(#000 0 0) 0 12px / 100% calc(100% - 12px) no-repeat;
-}
-
 /* Nuts, washers and springs, drawn faintly behind the chat. */
 @utility thread {
-  background: var(--thread) url("/thread.svg") 0 0 / 180px;
+  position: relative;
+  isolation: isolate;
+  background: var(--thread);
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--doodle);
+    mask: url("/thread.svg") 0 0 / 200px;
+  }
+}
+
+/* A bill torn off its pad: the notches run along the bottom edge. */
+@utility bill {
+  filter: drop-shadow(0 0 0.5px rgb(18 28 24 / 0.55)) drop-shadow(0 2px 5px rgb(18 28 24 / 0.1));
+  & > * {
+    mask:
+      radial-gradient(circle at 5px 100%, #0000 2.75px, #000 3.25px) 0 100% / 10px 10px repeat-x,
+      linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 9.5px) no-repeat;
+  }
+}
+
+@utility skeleton {
+  animation: var(--animate-skeleton);
+  background: linear-gradient(
+      120deg,
+      transparent 40%,
+      color-mix(in srgb, var(--card) 65%, transparent),
+      transparent 60%
+    )
+    var(--muted) 0 0 / 200% 100% fixed;
 }
 
 @layer base {
@@ -101,29 +170,35 @@
     height: 100%;
   }
   body {
-    @apply bg-background text-foreground font-sans text-base antialiased;
+    @apply bg-canvas text-foreground font-sans text-sm antialiased;
+    /* Without this the font swaps in smaller digits beside Tamil letters. */
+    font-feature-settings: "locl" 0;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.012em;
   }
   ::selection {
     background: var(--sent);
   }
 }
 
-@keyframes write-in {
+@keyframes rise {
   from {
-    clip-path: inset(0 100% 0 0);
+    opacity: 0;
+    transform: translateY(6px);
   }
+}
+@keyframes skeleton {
   to {
-    clip-path: inset(0 0 0 0);
+    background-position: -200% 0;
   }
 }
 @keyframes stamp {
   from {
     opacity: 0;
-    transform: rotate(-7deg) scale(1.5);
-  }
-  to {
-    opacity: 1;
-    transform: rotate(-7deg) scale(1);
+    transform: rotate(-6deg) scale(1.5);
   }
 }
 @keyframes wait {
@@ -131,20 +206,19 @@
     opacity: 0.25;
   }
 }
-.write-in {
-  animation: write-in 420ms cubic-bezier(0.2, 0.7, 0.3, 1);
-}
 .stamp {
-  transform: rotate(-7deg);
-  animation: stamp 200ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  transform: rotate(-6deg);
+  animation: stamp 220ms var(--ease-out) 120ms both;
 }
 .wait-dot {
   animation: wait 1.2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .write-in,
-  .stamp,
-  .wait-dot {
-    animation: none;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

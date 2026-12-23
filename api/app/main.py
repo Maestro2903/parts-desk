@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -9,7 +10,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -50,6 +51,11 @@ class ShopUser:
     name: str
     # Set for a visitor trying the shop side: they can only reach their own demo orders.
     customer_id: str | None = None
+
+
+class PartUpdate(BaseModel):
+    stock_qty: int | None = Field(default=None, ge=0, le=99999)
+    price_paise: int | None = Field(default=None, ge=0, le=100_000_00)
 
 
 class Edit(Decision):
@@ -190,13 +196,13 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         with d.pool.connection() as conn:
             rows = conn.execute("""
                 SELECT m.seq, m.external_id, m.direction, m.kind, m.body, m.options, m.status,
-                       m.created_at
+                       m.created_at, m.order_id::text
                 FROM messages m WHERE m.customer_id = %s AND m.seq > %s ORDER BY m.seq LIMIT 200""",
                 (customer["id"], after)).fetchall()
-            latest = conn.execute("SELECT id FROM orders WHERE customer_id = %s "
-                                  "ORDER BY order_no DESC LIMIT 1", (customer["id"],)).fetchone()
-            slip = public_slip(orders.get_order(conn, latest["id"])) if latest else None
-        return {"messages": rows, "slip": slip}
+            recent = conn.execute("SELECT id::text FROM orders WHERE customer_id = %s "
+                                  "ORDER BY order_no DESC LIMIT 10", (customer["id"],)).fetchall()
+            slips = {o["id"]: public_slip(orders.get_order(conn, o["id"])) for o in recent}
+        return {"messages": rows, "orders": slips, "slip": next(iter(slips.values()), None)}
 
     @app.get("/api/chat/messages")
     def read_messages(d: DeskDep, customer: Customer, after: int = 0):
@@ -224,6 +230,74 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 ORDER BY name LIMIT %(n)s""",
                 {"s": f"%{search[:60]}%", "n": max(1, min(limit, 200))}).fetchall()}
 
+    @app.get("/api/staff/summary")
+    def summary(d: DeskDep, user: Shop):
+        """Totals for the overview. No customer details, so visitors may see them too."""
+        with d.pool.connection() as conn:
+            totals = conn.execute("""
+                SELECT count(*) FILTER (WHERE status = 'awaiting_approval') AS waiting,
+                       count(*) FILTER (WHERE status = 'awaiting_approval' AND needs_person)
+                           AS needs_look,
+                       count(*) FILTER (WHERE status = 'confirmed' AND approved_at
+                                        > now() - interval '7 days') AS confirmed_7d,
+                       coalesce(sum(total_paise) FILTER (WHERE status = 'confirmed' AND approved_at
+                                        > now() - interval '7 days'), 0)::bigint AS value_7d,
+                       coalesce(sum(total_paise) FILTER (WHERE status = 'confirmed' AND approved_at
+                                        BETWEEN now() - interval '14 days'
+                                        AND now() - interval '7 days'), 0)::bigint AS value_prev_7d,
+                       extract(epoch FROM percentile_cont(0.5) WITHIN GROUP (
+                           ORDER BY approved_at - created_at) FILTER (WHERE status = 'confirmed'
+                           AND approved_at > now() - interval '7 days'))::int AS approve_seconds
+                FROM orders WHERE status <> 'collecting'""").fetchone()
+            days = conn.execute("""
+                SELECT d::date AS day,
+                       count(o.id) FILTER (WHERE o.status = 'confirmed') AS confirmed,
+                       count(o.id) FILTER (WHERE o.status = 'rejected') AS declined,
+                       count(o.id) FILTER (WHERE o.status = 'awaiting_approval') AS waiting,
+                       coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed'), 0)::bigint
+                           AS value_paise
+                FROM generate_series((now() AT TIME ZONE 'Asia/Kolkata')::date - 13,
+                                     (now() AT TIME ZONE 'Asia/Kolkata')::date, '1 day') d
+                LEFT JOIN orders o ON (o.created_at AT TIME ZONE 'Asia/Kolkata')::date = d::date
+                                   AND o.status <> 'collecting'
+                GROUP BY d ORDER BY d""").fetchall()
+            top = conn.execute("""
+                SELECT p.name, p.category, sum(l.qty)::int AS qty, sum(l.line_total_paise)::bigint
+                       AS value_paise
+                FROM order_lines l JOIN orders o ON o.id = l.order_id JOIN parts p
+                     ON p.id = l.part_id
+                WHERE o.status = 'confirmed' AND o.approved_at > now() - interval '30 days'
+                GROUP BY p.id ORDER BY qty DESC, value_paise DESC LIMIT 5""").fetchall()
+            low = conn.execute("""
+                SELECT id::text, name, category, stock_qty FROM parts
+                WHERE active AND stock_qty <= 3 ORDER BY stock_qty, name LIMIT 6""").fetchall()
+            languages = conn.execute("""
+                SELECT c.language, count(*) AS n FROM orders o JOIN customers c
+                ON c.id = o.customer_id WHERE o.status <> 'collecting'
+                GROUP BY c.language ORDER BY n DESC""").fetchall()
+            model = conn.execute("""
+                SELECT count(*) AS calls, coalesce(sum(cost_usd), 0)::float AS cost_usd,
+                       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms), 0)::int
+                           AS latency_ms, count(*) FILTER (WHERE NOT ok) AS failed
+                FROM model_calls WHERE created_at > now() - interval '7 days'""").fetchone()
+        return {"totals": totals, "days": days, "top_parts": top, "low_stock": low,
+                "languages": languages, "model": None if user.customer_id else model}
+
+    @app.patch("/api/staff/parts/{part_id}")
+    def update_part(part_id: UUID, body: PartUpdate, d: DeskDep, user: Shop):
+        if user.customer_id:
+            raise HTTPException(403, "Sign in as staff to change prices or stock.")
+        with d.pool.connection() as conn:
+            row = conn.execute("""
+                UPDATE parts SET stock_qty = coalesce(%s, stock_qty),
+                                 price_paise = coalesce(%s, price_paise), updated_at = now()
+                WHERE id = %s AND active
+                RETURNING id::text, sku, name, brand, category, unit, price_paise, stock_qty""",
+                (body.stock_qty, body.price_paise, part_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Part not found.")
+        return row
+
     @app.get("/api/staff/me")
     def me(user: Shop):
         return {"name": user.name, "scope": "own" if user.customer_id else "shop"}
@@ -231,8 +305,10 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.get("/api/staff/orders")
     def list_orders(d: DeskDep, user: Shop,
                     status: Literal["awaiting_approval", "confirmed", "rejected"]
-                    = "awaiting_approval"):
-        scope = {"c": user.customer_id, "s": status}
+                    = "awaiting_approval",
+                    search: Annotated[str, Query(max_length=60)] = ""):
+        escaped = re.sub(r"([\\\\%_])", r"\\\1", search.strip())
+        scope = {"c": user.customer_id, "s": status, "q": f"%{escaped}%"}
         with d.pool.connection() as conn:
             counts = conn.execute("""
                 SELECT status, count(*) AS n FROM orders
@@ -246,6 +322,9 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                         WHERE l.order_id = o.id) AS items
                 FROM orders o JOIN customers c ON c.id = o.customer_id
                 WHERE o.status = %(s)s AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
+                  AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s OR EXISTS (
+                      SELECT 1 FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
+                      WHERE l.order_id = o.id AND (p.name ILIKE %(q)s OR l.raw_text ILIKE %(q)s)))
                 ORDER BY o.created_at DESC LIMIT 100""", scope).fetchall()
         return {"orders": rows, "counts": {r["status"]: r["n"] for r in counts}}
 
@@ -259,7 +338,12 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                            coalesce(order_id = %(o)s, false) AS about_this_order
                     FROM messages WHERE customer_id = %(c)s ORDER BY seq DESC LIMIT 60) recent
                 ORDER BY seq""", {"o": order_id, "c": order["customer_id"]}).fetchall()
-        return {"order": order, "messages": chat}
+            events = conn.execute("""
+                SELECT e.id, e.action, e.created_at, e.after,
+                       coalesce(s.name, 'Parts Desk') AS actor
+                FROM order_events e LEFT JOIN staff s ON e.actor = 'staff:' || s.id::text
+                WHERE e.order_id = %s ORDER BY e.id""", (order_id,)).fetchall()
+        return {"order": order, "messages": chat, "events": events}
 
     @app.post("/api/staff/orders/{order_id}/approve")
     def approve(order_id: OrderId, body: Decision, d: DeskDep, user: Shop):

@@ -7,6 +7,7 @@ export type ChatMessage = {
   options: string[];
   status: string;
   created_at: string;
+  order_id: string | null;
 };
 
 export type SlipLine = {
@@ -26,7 +27,11 @@ export type Slip = {
   lines: SlipLine[];
 };
 
-export type Conversation = { messages: ChatMessage[]; slip: Slip | null };
+export type Conversation = {
+  messages: ChatMessage[];
+  orders: Record<string, Slip>;
+  slip: Slip | null;
+};
 
 export type Part = {
   id: string;
@@ -92,6 +97,34 @@ export type ShopOrder = {
 };
 
 export type ShopMessage = ChatMessage & { about_this_order: boolean };
+export type OrderEvent = {
+  id: number;
+  action: "submitted" | "flagged" | "edited" | "approved" | "rejected";
+  actor: string;
+  created_at: string;
+  after: { reason?: string; total_paise?: number } | null;
+};
+export type Summary = {
+  totals: {
+    waiting: number;
+    needs_look: number;
+    confirmed_7d: number;
+    value_7d: number;
+    value_prev_7d: number;
+    approve_seconds: number | null;
+  };
+  days: {
+    day: string;
+    confirmed: number;
+    declined: number;
+    waiting: number;
+    value_paise: number;
+  }[];
+  top_parts: { name: string; category: Category; qty: number; value_paise: number }[];
+  low_stock: { id: string; name: string; category: Category; stock_qty: number }[];
+  languages: { language: "en" | "ta" | "hi"; n: number }[];
+  model: { calls: number; cost_usd: number; latency_ms: number; failed: number } | null;
+};
 export type LineEdit = { line_id: string | null; part_id: string | null; qty: number | null };
 
 export class ApiError extends Error {
@@ -176,9 +209,13 @@ const shop = <T>(path: string, method = "GET", body?: unknown) =>
   });
 
 export const whoAmI = () => shop<{ name: string; scope: "own" | "shop" }>("me");
-export const loadQueue = (status: OrderStatus) => shop<Queue>(`orders?status=${status}`);
+export const loadQueue = (status: OrderStatus, search = "") =>
+  shop<Queue>(`orders?${new URLSearchParams({ status, search })}`);
+export const loadSummary = () => shop<Summary>("summary");
+export const updatePart = (id: string, change: { stock_qty?: number; price_paise?: number }) =>
+  shop<Part>(`parts/${id}`, "PATCH", change);
 export const loadOrder = (id: string) =>
-  shop<{ order: ShopOrder; messages: ShopMessage[] }>(`orders/${id}`);
+  shop<{ order: ShopOrder; messages: ShopMessage[]; events: OrderEvent[] }>(`orders/${id}`);
 export const saveLines = (order: ShopOrder, lines: LineEdit[]) =>
   shop<ShopOrder>(`orders/${order.id}/lines`, "PUT", { version: order.version, lines });
 export const approveOrder = (order: ShopOrder) =>
