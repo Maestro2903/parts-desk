@@ -332,7 +332,7 @@ function Details(props: {
           Phone
           <input
             name="phone"
-            required
+            required={Boolean(customer.phone)}
             inputMode="tel"
             maxLength={30}
             defaultValue={customer.phone ?? ""}

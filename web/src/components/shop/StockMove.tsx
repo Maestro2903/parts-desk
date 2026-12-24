@@ -36,8 +36,9 @@ export function StockMove({ part, onSaved }: { part: Part; onSaved: (part: Part)
         if (!ready) return;
         setBusy(true);
         try {
-          onSaved(await moveStock(part.id, reason, Number(qty), note));
-          toast.success(`${after} in stock now`);
+          const saved = await moveStock(part.id, reason, Number(qty), note);
+          onSaved(saved);
+          toast.success(`${saved.stock_qty} in stock now`);
           setQty("");
           setNote("");
         } catch (problem) {
@@ -65,7 +66,7 @@ export function StockMove({ part, onSaved }: { part: Part; onSaved: (part: Part)
           aria-label={sign ? "How many" : "How many are there"}
           placeholder="How many"
           value={qty}
-          onChange={(event) => setQty(event.target.value.replace(/\D/g, "").slice(0, 5))}
+          onChange={(event) => setQty(event.target.value.replace(/\D/g, "").slice(0, 6))}
           className={field}
         />
       </div>
@@ -83,7 +84,9 @@ export function StockMove({ part, onSaved }: { part: Part; onSaved: (part: Part)
             ? `${part.stock_qty} in stock now`
             : after < 0
               ? `There are only ${part.stock_qty} in stock`
-              : `${part.stock_qty} becomes ${after}`}
+              : after > 99999
+                ? "99,999 is the most a part can have"
+                : `${part.stock_qty} becomes ${after}`}
         </p>
         <Button type="submit" disabled={busy || !ready}>
           {busy ? "Saving" : "Save stock"}

@@ -67,6 +67,7 @@ uv run python -m tests.postman.run     # needs the Postman CLI
 cd ../web
 pnpm check                             # types
 pnpm build
+pnpm e2e                               # browser tests, needs the database too
 ```
 
 The tests make their own database and delete it afterwards, so your local data is safe. They never call Claude, Razorpay or Twilio,
@@ -76,7 +77,9 @@ The Postman run sends 163 requests that follow orders from the first message to 
 passwords and short stock. Install the tool with `npm install -g postman-cli`. It starts its own server with a pretend
 Razorpay and uploads nothing.
 
-There are no browser tests in the repo yet, so click through a changed page yourself, on a phone width and in dark mode too.
+The browser tests in `web/e2e` build the site, start it with a clean shop on ports 8090 and 4390, and use it like a customer and like
+staff. Get the browser once with `pnpm exec playwright install chromium --only-shell`. They don't look at the design, so click through
+a changed page yourself too, on a phone width and in dark mode.
 
 GitHub runs the same checks on every pull request.
 

@@ -40,6 +40,7 @@ export function Extras(props: {
           key={`off-${order.version}`}
           label="Discount"
           paise={discount}
+          most={999_999}
           busy={props.busy}
           onSave={(paise) => props.onSave(paise, delivery)}
         />
@@ -54,6 +55,7 @@ export function Extras(props: {
         key={`delivery-${order.version}`}
         label="Delivery"
         paise={delivery}
+        most={100_000}
         busy={props.busy}
         onSave={(paise) => props.onSave(discount, paise)}
       />
@@ -65,6 +67,8 @@ export function Extras(props: {
 function Amount(props: {
   label: string;
   paise: number;
+  /** In rupees. */
+  most: number;
   busy: boolean;
   onSave: (paise: number) => void;
 }) {
@@ -85,7 +89,7 @@ function Amount(props: {
           disabled={props.busy}
           onChange={(event) => {
             const next = event.target.value;
-            if (/^\d{0,6}(\.\d{0,2})?$/.test(next)) setText(next);
+            if (/^\d{0,6}(\.\d{0,2})?$/.test(next) && Number(next) <= props.most) setText(next);
           }}
           onBlur={save}
           onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}

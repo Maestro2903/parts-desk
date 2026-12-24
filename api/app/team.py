@@ -124,6 +124,8 @@ def _check_new(conn: Connection, name: str | None, login: str | None, person_id=
 
 def add(conn: Connection, name: str, login: str, role: str) -> dict:
     """A new person and their first password, which is shown once."""
+    # One at a time, so the same person added twice at once is caught.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('team'))")
     _check_new(conn, name, login)
     password = _new_password()
     conn.execute("INSERT INTO staff (name, login, role, email, password_hash) "
@@ -135,6 +137,10 @@ def add(conn: Connection, name: str, login: str, role: str) -> dict:
 def change(conn: Connection, person_id, name: str | None = None, login: str | None = None,
            role: str | None = None, active: bool | None = None) -> dict | None:
     """A new name, login ID or role, or on and off. All of it counts from the next click."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('team'))")
+    if active and not name:  # someone else may have taken the name since
+        name = (conn.execute("SELECT name FROM staff WHERE id = %s", (person_id,)).fetchone()
+                or {}).get("name")
     _check_new(conn, name, login, person_id)
     row = conn.execute("""
         UPDATE staff SET name = coalesce(%s, name), login = coalesce(%s, login),

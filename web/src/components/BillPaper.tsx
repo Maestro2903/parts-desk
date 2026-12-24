@@ -129,7 +129,7 @@ export function BillPaper({ bill, status }: { bill: BillData; status?: string })
 
       {(shop.footer || gst) && (
         <footer className="mt-5 text-[#5d6464]">
-          {shop.footer && <p className="whitespace-pre-line">{shop.footer}</p>}
+          {shop.footer && <p className="wrap-anywhere whitespace-pre-line">{shop.footer}</p>}
           {gst && <p>Prices include GST. Tax payable on reverse charge: No.</p>}
         </footer>
       )}

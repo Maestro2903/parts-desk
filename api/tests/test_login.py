@@ -212,12 +212,13 @@ def found(*items):
 
 def test_parts_the_customer_never_mentioned_are_dropped():
     kept = only_asked(found(("activa horn", "horn", 1), ("battery", "battery", 5)),
-                      "activa horn 1").items
+                      "activa horn 1")[0].items
     assert [i.english for i in kept] == ["horn"]
 
 
 def test_wild_answers_are_cut_down():
-    kept = only_asked(found(("horn", "x" * 900, 10**9), *[("horn", "horn", 1)] * 90), "horn").items
+    wild = found(("horn", "x" * 900, 10**9), *[("horn", "horn", 1)] * 90)
+    kept = only_asked(wild, "horn")[0].items
     assert len(kept) == 40 and len(kept[0].english) == 120 and kept[0].quantity is None
 
 

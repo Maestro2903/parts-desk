@@ -1,9 +1,12 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "@fontsource-variable/google-sans/wght.css";
 
 @custom-variant dark (&:is(.dark *));
 /* The sidebar shrunk to icons. Set on <html> before the first paint, so it never flickers. */
 @custom-variant mini (html[data-sidebar="mini"] &);
+/* A phone on its side, where every line of height counts. */
+@custom-variant short (@media (max-height: 30rem));
 
 :root {
   color-scheme: light;
@@ -121,8 +124,17 @@
   --shadow-control: var(--lift-control);
   --shadow-flyout: var(--lift-flyout);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-rise: rise 260ms var(--ease-out) both;
+  /* How a drawer moves on a phone: off quickly, then a long soft stop. */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-rise: rise 320ms var(--ease-out) both;
+  --animate-bubble: bubble 380ms var(--ease-out) both;
+  --animate-count: count 220ms var(--ease-out);
   --animate-skeleton: skeleton 2s -1s infinite linear;
+}
+
+/* What scrolls fades out just before the box below it. */
+@utility scroll-fade-b {
+  mask-image: linear-gradient(#000 calc(100% - 1.25rem), #0000);
 }
 
 @utility scrollbar-thin {
@@ -192,7 +204,20 @@
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
+  }
+}
+/* A bubble grows out of the corner next to whoever sent it. */
+@keyframes bubble {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+}
+@keyframes count {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
   }
 }
 @keyframes skeleton {
@@ -207,9 +232,19 @@
   }
 }
 @keyframes wait {
-  50% {
-    opacity: 0.25;
+  0%,
+  60%,
+  100% {
+    opacity: 0.45;
   }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 260ms;
 }
 .stamp {
   transform: rotate(-6deg);
@@ -225,5 +260,9 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
   }
 }

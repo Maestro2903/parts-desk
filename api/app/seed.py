@@ -70,8 +70,8 @@ TUBE = {"en": ["tube", "tyre tube"], "ta": ["டியூப்"], "hi": ["ट�
 # sku, name, brand, category, unit, rupees, size words, names
 UNIVERSAL = [
     ("OIL-10W30-V", "Engine Oil 10W30 1L", "Velora", "oils", "bottle", 410, "10w30", OIL),
-    ("OIL-20W40-V", "Engine Oil 20W40 1L", "Velora", "oils", "bottle", 390, "20w40", OIL),
-    ("OIL-20W40-K", "Engine Oil 20W40 1L", "Kestro", "oils", "bottle", 360, "20w40", OIL),
+    ("OIL-20W40-V", "Engine Oil 20W40 1L (Velora)", "Velora", "oils", "bottle", 390, "20w40", OIL),
+    ("OIL-20W40-K", "Engine Oil 20W40 1L (Kestro)", "Kestro", "oils", "bottle", 360, "20w40", OIL),
     ("PLG-STD-N", "Spark Plug Standard", "Nuvolt", "electrical", "piece", 95, "standard", PLUG),
     ("PLG-IRD-N", "Spark Plug Iridium", "Nuvolt", "electrical", "piece", 540, "iridium", PLUG),
     ("BLB-H4-L", "Headlight Bulb H4 Halogen", "Lumeo", "electrical", "piece", 150, "h4 halogen",
@@ -162,7 +162,8 @@ def refill(conn: Connection) -> None:
     conn.execute("""
         WITH due AS (
             SELECT id, stock_qty AS before FROM parts
-            WHERE stock_qty < demo_stock_qty AND updated_at < now() - interval '1 day' FOR UPDATE),
+            WHERE stock_qty < demo_stock_qty AND updated_at < now() - interval '1 day'
+            ORDER BY id FOR NO KEY UPDATE),
         filled AS (
             UPDATE parts p SET stock_qty = demo_stock_qty, updated_at = now()
             FROM due WHERE p.id = due.id RETURNING p.id, due.before, p.stock_qty AS after)

@@ -2,12 +2,13 @@
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
 import anthropic
 from pydantic import BaseModel, Field
+from rapidfuzz import fuzz
 
 from .config import Settings
 from .text import find_vehicles, normalise, numbers_in, script_language
@@ -36,6 +37,7 @@ class Usage:
     latency_ms: int = 0
     ok: bool = True
     flat_usd: float = 0.0
+    dropped: list[str] = field(default_factory=list)  # items that aren't in the message
 
     @property
     def cost_usd(self) -> float:
@@ -66,19 +68,31 @@ MAX_ITEMS = 40
 _FENCE = re.compile(r"</?\s*message\s*>", re.IGNORECASE)
 
 
-def only_asked(found: Extraction, message: str) -> Extraction:
-    """Keep only what the customer could have asked for, whatever the model says."""
-    said = set(normalise(message).split())
-    kept = []
+def _in_message(item: str, message: str) -> bool:
+    """Whether one word of the item is in the message, allowing for spelling and joined words."""
+    said = "".join(normalise(message).split())
+    words = [w for w in re.split(r"[\s/.]", normalise(item)) if w]
+    # "chain spray" may be written as one word, and a Tamil ending changes a word's last letter.
+    return (set(words) & set(normalise(message).split()) != set()
+            or any(len(w) > 2 and fuzz.partial_ratio(w, said) >= 78
+                   for w in [*words, "".join(words)] if len(w) <= len(said) + 1))
+
+
+def only_asked(found: Extraction, message: str) -> tuple[Extraction, list[str]]:
+    """Keep only what the customer could have asked for, whatever the model says.
+
+    Also returns what was left out, so a person can look."""
+    kept, dropped = [], []
     for item in found.items[:MAX_ITEMS]:
         # Every item quotes the customer. One that shares no word with the message is made up.
-        if not said & set(normalise(item.text).split()):
+        if not _in_message(item.text, message):
+            dropped.append((item.english or item.text)[:60])
             continue
         quantity = item.quantity if item.quantity and 0 < item.quantity <= 9999 else None
         kept.append(item.model_copy(update={
             "text": item.text[:200], "english": item.english[:120], "quantity": quantity,
             "vehicle": item.vehicle[:60] if item.vehicle else None}))
-    return found.model_copy(update={"items": kept})
+    return found.model_copy(update={"items": kept}), dropped
 
 
 class ExtractionFailed(Exception):
@@ -111,10 +125,13 @@ class ClaudeExtractor:
         if response.stop_reason != "end_turn" or response.parsed_output is None:
             raise ExtractionFailed(usage, f"stopped: {response.stop_reason}")
         usage.ok = True
-        return only_asked(response.parsed_output, text), usage
+        found, usage.dropped = only_asked(response.parsed_output, text)
+        return found, usage
 
 
-_SPLIT = re.compile(r"[\n,;+&]|\s(?:and|aur|और|மற்றும்|then|plus)\s", re.IGNORECASE)
+# "Splendor Plus" is a bike, not a splendor and something else.
+_SPLIT = re.compile(r"[\n,;+&]|\s(?:and|aur|और|மற்றும்|then|(?<!splendor )(?<!splender )plus)\s",
+                    re.IGNORECASE)
 _WORDS = {
     "change": "cancel change instead remove மாத்து ரத்து cancel रद्द बदल",
     "status": "status where ready eppo எப்போ kab कब",

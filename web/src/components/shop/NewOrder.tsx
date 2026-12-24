@@ -75,6 +75,9 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
     };
   }, [search]);
 
+  // The reason goes away once they change something.
+  useEffect(() => setError(null), [name, phone, known, lines]);
+
   const total = lines.reduce((sum, line) => sum + line.part.price_paise * Number(line.qty), 0);
 
   return (

@@ -36,7 +36,7 @@ READERS = {
 # The order's news, what to say about it, and what to do.
 NEWS = [
     ("cancelled", "cancelled an order", "Any stock it held is back on the shelf count."),
-    ("cancel_asked", "asked to cancel", "They have paid, been billed or have the parts, so you "
+    ("cancel_asked", "asked to cancel", "They may have paid or have the parts, so you "
                                         "decide."),
     ("says_paid", "said they paid by UPI", "Check your UPI app, then mark the order as paid."),
     ("paid_late", "paid for a cancelled order", "Open the order to send the money back."),

@@ -80,7 +80,7 @@ class Till:
             "delivery_paise": order["delivery_paise"],
             "online": unpaid and self.razorpay.ready, "test": self.razorpay.test,
             "upi": upi, "upi_id": shop["upi_id"] if upi else None,
-            "says_paid": order["news"] == "says_paid",
+            "says_paid": order["says_paid"],
             "ready": bool(order["ready_at"]) and not order["handed_over_at"],
             "address": address_for(order), "parcel": parcel_for(order),
             "paid": paid and {"method": paid["method"], "at": paid["paid_at"]},
@@ -125,10 +125,13 @@ class Till:
         with self.pool.connection() as conn:
             orders.lock(conn, order_id)
             order = orders.get_order(conn, order_id)
-            if order["pay_state"] not in orders.OWING or order["news"] == "says_paid":
+            if order["pay_state"] not in orders.OWING or order["says_paid"]:
                 return
-            conn.execute("UPDATE orders SET news = 'says_paid', updated_at = now() WHERE id = %s",
-                         (order_id,))
+            # If they also asked to cancel, that stays the news.
+            conn.execute("""
+                UPDATE orders SET says_paid = true, updated_at = now(),
+                       news = CASE WHEN news = 'cancel_asked' THEN news ELSE 'says_paid' END
+                WHERE id = %s""", (order_id,))
             orders.log_event(conn, order_id, "customer", "says_paid")
 
     # What Razorpay says
@@ -168,8 +171,10 @@ class Till:
                     UPDATE payments SET status = 'paid', refund_id = NULL,
                            refund_tries = refund_tries + 1,
                            refund_error = 'Razorpay couldn''t send the refund.'
-                    WHERE provider_payment_id = %s AND status = 'refunding'""",
-                    (event.payment_id,))
+                    WHERE provider_payment_id = %s AND status = 'refunding'
+                      -- An old failure, told again, isn't about the refund sent since.
+                      AND (refund_id IS NULL OR refund_id = %s)""",
+                    (event.payment_id, event.refund_id))
 
     def _link_news(self, conn: Connection, event: Event) -> None:
         row = conn.execute("SELECT order_id FROM payments WHERE link_id = %s",
@@ -204,8 +209,10 @@ class Till:
             news = "paid"
         amount = next(p["amount_paise"] for p in order["payments"] if p["id"] == str(payment_id))
         conn.execute("UPDATE orders SET updated_at = now(), version = version + 1, "
+                     "says_paid = says_paid AND %s, "
                      "news = CASE WHEN news = 'cancel_asked' AND %s = 'paid' THEN news "
-                     "ELSE coalesce(%s, news) END WHERE id = %s", (news or "", news, order_id))
+                     "ELSE coalesce(%s, news) END WHERE id = %s",
+                     (order["due_paise"] > 0, news or "", news, order_id))
         orders.log_event(conn, order_id, actor, "paid", after={
             "total_paise": amount, "reason": METHODS[method]})
         if order["due_paise"]:
@@ -278,7 +285,8 @@ class Till:
                                       paid_at)
                 VALUES (%s, %s, %s, 'paid', %s, %s, now()) RETURNING id""",
                 (order_id, method, amount, staff_id, note)).fetchone()["id"]
-            conn.execute("UPDATE orders SET news = NULL WHERE id = %s", (order_id,))
+            conn.execute("UPDATE orders SET says_paid = false, news = CASE WHEN news = "
+                         "'cancel_asked' THEN news END WHERE id = %s", (order_id,))
             self._paid(conn, order_id, made, f"staff:{staff_id}", method)
 
     def remind(self, order_id) -> None:
@@ -324,7 +332,7 @@ class Till:
             if order["handed_over_at"]:
                 return
             had = billing.find(conn, order_id)
-            billing.issue(conn, order_id)
+            billing.issue(conn, order_id, at_counter=True)
             conn.execute("UPDATE orders SET handed_over_at = now(), updated_at = now(), "
                          "version = version + 1 WHERE id = %s", (order_id,))
             orders.log_event(conn, order_id, f"staff:{staff_id}", "handed_over")
@@ -479,13 +487,15 @@ class Till:
         base = f"""
             SELECT o.id::text, o.order_no, c.name AS customer_name, o.total_paise, o.approved_at,
                    o.handed_over_at, p.method, p.paid_at, {state} AS state,
-                   o.total_paise - p.received AS due_paise,
+                   o.total_paise - p.received AS due_paise, p.ever AS returns_paise,
                    (SELECT number FROM bills b WHERE b.order_id = o.id AND kind = 'bill') AS bill_no
             FROM orders o JOIN customers c ON c.id = o.customer_id
             LEFT JOIN LATERAL (
                 SELECT count(*) FILTER (WHERE status = 'paid') AS paid,
                        coalesce(sum(amount_paise) FILTER (WHERE status = 'paid'), 0)::bigint
                            AS received,
+                       coalesce(sum(amount_paise) FILTER (
+                           WHERE status IN ('paid', 'refunding', 'refunded')), 0)::bigint AS ever,
                        count(*) FILTER (WHERE status = 'refunding') AS refunding,
                        count(*) FILTER (WHERE status = 'refunded') AS refunded,
                        max(paid_at) AS paid_at,

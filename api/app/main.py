@@ -13,7 +13,9 @@ from uuid import UUID
 import segno
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from psycopg import DataError
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
@@ -32,22 +34,26 @@ from .till import address_for, parcel_for
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
+# It logs whole addresses, and some of those open a customer's file.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 log = logging.getLogger("parts_desk")
 
 
 class NewMessage(BaseModel):
     id: UUID
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
 
 
 def as_phone(text: str) -> str:
     """A number people can call. Ten digits are taken as Indian."""
     digits = re.sub(r"[\s().-]", "", text)
-    if re.fullmatch(r"0?[6-9]\d{9}", digits):
+    if re.fullmatch(r"0?[6-9][0-9]{9}", digits):
         return "+91" + digits[-10:]
-    if re.fullmatch(r"\+[1-9]\d{7,14}", digits):
+    if re.fullmatch(r"\+91[6-9][0-9]{9}|\+(?!91)[1-9][0-9]{7,14}", digits):
         return digits
-    raise ValueError("not a phone number")
+    raise ValueError("Enter a 10-digit mobile number, or one that starts with + and the "
+                     "country code.")
 
 
 class Contact(BaseModel):
@@ -57,7 +63,7 @@ class Contact(BaseModel):
 
 class Code(BaseModel):
     id: UUID
-    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
+    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
 
 
 class Decision(BaseModel):
@@ -96,7 +102,9 @@ Price = Annotated[int, Field(ge=100, le=100_000_00)]
 Cost = Annotated[int, Field(ge=0, le=100_000_00)]
 Count = Annotated[int, Field(ge=0, le=99999)]
 GST = Literal[0, 5, 18, 40]
-Hsn = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^(\d{4}|\d{6}|\d{8})?$")]
+Hsn = Annotated[str, StringConstraints(strip_whitespace=True,
+                                         pattern=r"^([0-9]{4}|[0-9]{6}|[0-9]{8})?$")]
+Month = Annotated[str, Path(pattern=r"^20[0-9][0-9]-(0[1-9]|1[0-2])$")]
 Bike = Annotated[str, AfterValidator(lambda name: known_bike(name))]
 
 
@@ -150,7 +158,7 @@ def known_state(code: str) -> str:
     return code
 
 
-Pincode = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^([1-9]\d{5})?$")]
+Pincode = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^([1-9][0-9]{5})?$")]
 
 
 class Profile(BaseModel):
@@ -355,6 +363,7 @@ def public_slip(order: dict) -> dict:
         "due_paise": order["due_paise"], "bill_no": order["bill_no"],
         "handed_over": order["handed_over_at"] is not None,
         "ready": order["ready_at"] is not None,
+        "says_paid": order["says_paid"], "cancel_asked": order["news"] == "cancel_asked",
         "discount_paise": order["discount_paise"], "delivery_paise": order["delivery_paise"],
         "address": address_for(order), "parcel": parcel_for(order),
         "lines": [{
@@ -370,6 +379,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     sessions_by_ip: dict[str, deque] = defaultdict(deque)
     wrong_by_ip: dict[str, deque] = defaultdict(deque)
     wrong_by_login: dict[str, deque] = defaultdict(deque)
+    counting = threading.Lock()
 
     def visitor_ip(request: Request) -> str:
         # The visitor's address is only trusted when the request came through our own site.
@@ -420,6 +430,18 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 return JSONResponse({"detail": "Not found"}, 404)
         return await call_next(request)
 
+    @app.exception_handler(RequestValidationError)
+    async def not_valid(_, error: RequestValidationError):
+        # What was sent is left out, since some of it can't be written back.
+        problems = [{"loc": [str(x) for x in e["loc"]], "msg": e["msg"], "type": e["type"]}
+                    for e in error.errors()]
+        return JSONResponse({"detail": problems}, 422)
+
+    @app.exception_handler(DataError)
+    @app.exception_handler(UnicodeEncodeError)
+    async def not_text(_, error: Exception):
+        return JSONResponse({"detail": "That has a character that can't be saved."}, 422)
+
     @app.exception_handler(LimitReached)
     async def too_many(_, error: LimitReached):
         return JSONResponse({"detail": str(error)}, 429)
@@ -448,10 +470,23 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     def not_guessing(request: Request, login: str = "") -> None:
         """Few tries from one place, and not many more for one login ID from everywhere."""
-        few = settings.wrong_passwords_per_ip
-        if (len(recent(wrong_by_ip, visitor_ip(request), 900)) >= few
-                or login and len(recent(wrong_by_login, login, 900)) >= few * 3):
-            raise LimitReached("Too many wrong passwords. Try again in 15 minutes.")
+        few, ip, now = settings.wrong_passwords_per_ip, visitor_ip(request), time.monotonic()
+        with counting:
+            if (len(recent(wrong_by_ip, ip, 900)) >= few
+                    or login and len(recent(wrong_by_login, login, 900)) >= few * 3):
+                raise LimitReached("Too many wrong passwords. Try again in 15 minutes.")
+            # Counted as wrong until it turns out right, so tries sent at once don't get past.
+            wrong_by_ip[ip].append(now)
+            if login:
+                wrong_by_login[login].append(now)
+
+    def was_right(request: Request, login: str = "") -> None:
+        with counting:
+            for seen, key in ((wrong_by_ip, visitor_ip(request)), (wrong_by_login, login)):
+                if seen[key]:
+                    seen[key].pop()
+                if not seen[key]:
+                    del seen[key]
 
     def key_of(authorization: str) -> str:
         return authorization.removeprefix("Bearer ")
@@ -472,8 +507,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             not_guessing(request)
             if not settings.staff_api_token or not hmac.compare_digest(
                     key.encode(), settings.staff_api_token.encode()):
-                wrong_by_ip[visitor_ip(request)].append(time.monotonic())
                 raise HTTPException(401, "That password isn't right.")
+            was_right(request)
             row = conn.execute("SELECT id::text, name, login, role FROM staff WHERE email = %s "
                                "AND active", (STAFF_EMAIL,)).fetchone()
         if not row:
@@ -517,10 +552,13 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.post("/api/chat/code", status_code=201)
     def send_code(body: Contact, request: Request, d: DeskDep):
         phone = phone_in(body.phone)
-        asked = recent(sessions_by_ip, visitor_ip(request), 3600)
-        if len(asked) >= settings.sessions_per_hour_per_ip:
-            raise LimitReached("Too many codes from this connection. Try again in an hour.")
-        asked.append(time.monotonic())
+        with counting:
+            for ip in [ip for ip in sessions_by_ip if not recent(sessions_by_ip, ip, 3600)]:
+                del sessions_by_ip[ip]
+            asked = recent(sessions_by_ip, visitor_ip(request), 3600)
+            if len(asked) >= settings.sessions_per_hour_per_ip:
+                raise LimitReached("Too many codes from this connection. Try again in an hour.")
+            asked.append(time.monotonic())
         return d.login.send(phone, body.name)
 
     @app.post("/api/chat/session", status_code=201)
@@ -538,12 +576,23 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 SELECT m.seq, m.external_id, m.direction, m.kind, m.body, m.options, m.status,
                        m.created_at, m.order_id::text, m.staff_id IS NOT NULL AS staff,
                        EXISTS (SELECT 1 FROM message_media f WHERE f.message_id = m.id) AS media
-                FROM messages m WHERE m.customer_id = %s AND m.seq > %s ORDER BY m.seq LIMIT 200""",
-                (customer["id"], after)).fetchall()
-            recent = conn.execute("SELECT id::text FROM orders WHERE customer_id = %s "
-                                  "ORDER BY order_no DESC LIMIT 10", (customer["id"],)).fetchall()
+                FROM messages m WHERE m.customer_id = %(c)s AND m.seq > %(a)s
+                -- The first look starts with the newest, and later ones go on from there.
+                ORDER BY CASE WHEN %(a)s = 0 THEN -m.seq ELSE m.seq END LIMIT 200""",
+                {"c": customer["id"], "a": after}).fetchall()
+            rows.sort(key=lambda m: m["seq"])
+            # The newest ten, and any older one that is still open.
+            recent = conn.execute("""
+                SELECT id::text, n FROM (
+                    SELECT id, order_no, status, handed_over_at, count(*) OVER () AS n,
+                           row_number() OVER (ORDER BY order_no DESC) AS place
+                    FROM orders WHERE customer_id = %s) o
+                WHERE place <= 10 OR (place <= 40 AND handed_over_at IS NULL AND status IN
+                                      ('collecting', 'awaiting_approval', 'confirmed'))
+                ORDER BY order_no DESC""", (customer["id"],)).fetchall()
             slips = {o["id"]: public_slip(orders.get_order(conn, o["id"])) for o in recent}
         return {"messages": rows, "orders": slips, "slip": next(iter(slips.values()), None),
+                "order_count": recent[0]["n"] if recent else 0,
                 "phone": customer["phone"], "name": customer["name"]}
 
     @app.get("/api/chat/messages")
@@ -558,8 +607,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         try:
             return as_phone(text)
         except ValueError as error:
-            raise HTTPException(409, "Enter a 10-digit mobile number, or one that starts with + "
-                                     "and the country code.") from error
+            raise HTTPException(409, str(error)) from error
 
     @app.post("/api/chat/orders/{order_no}/cancel")
     def cancel_own(order_no: int, d: DeskDep, customer: Customer, after: int = 0):
@@ -761,7 +809,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             return setup(d, billing.save_logo(conn, None))
 
     @app.get("/api/staff/bills/{month}.csv")
-    def bill_list(month: Annotated[str, Path(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")], d: DeskDep,
+    def bill_list(month: Month, d: DeskDep,
                   user: Reports):
         with d.pool.connection() as conn:
             text = billing.register(conn, month)
@@ -770,7 +818,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                         headers={"Content-Disposition": name})
 
     @app.get("/api/staff/bills/{month}/hsn.csv")
-    def hsn_list(month: Annotated[str, Path(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")], d: DeskDep,
+    def hsn_list(month: Month, d: DeskDep,
                  user: Reports):
         with d.pool.connection() as conn:
             text = billing.hsn_summary(conn, month)
@@ -801,7 +849,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         before = {}
         with d.pool.connection() as conn:
             for part_id in sorted(set(body.ids)):
-                old = conn.execute("SELECT hsn, gst_rate FROM parts WHERE id = %s FOR UPDATE",
+                old = conn.execute("SELECT hsn, gst_rate FROM parts WHERE id = %s "
+                                   "FOR NO KEY UPDATE",
                                    (part_id,)).fetchone()
                 found(old)
                 was = tuple(old[k] for k in changes)
@@ -813,7 +862,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.get("/api/staff/bills")
     def bills(d: DeskDep, user: TakeMoney, search: Annotated[str, Query(max_length=60)] = "",
               kind: Literal["all", "bill", "credit"] = "all",
-              month: Annotated[str, Query(pattern=r"^(20\d\d-(0[1-9]|1[0-2]))?$")] = "",
+              month: Annotated[str, Query(pattern=r"^(20[0-9][0-9]-(0[1-9]|1[0-2]))?$")] = "",
               page: Annotated[int, Query(ge=1, le=10000)] = 1,
               size: Annotated[int, Query(ge=1, le=100)] = 25):
         with d.pool.connection() as conn:
@@ -974,12 +1023,13 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.patch("/api/staff/customers/{customer_id}")
     def change_customer(customer_id: UUID, body: CustomerChange, d: DeskDep, user: Sell):
         with d.pool.connection() as conn:
-            old = conn.execute("SELECT channel FROM customers WHERE id = %s",
+            old = conn.execute("SELECT channel, phone FROM customers WHERE id = %s",
                                (customer_id,)).fetchone()
             if not old:
                 raise HTTPException(404, "Customer not found.")
             # WhatsApp customers are called on the number they write from.
-            phone = None if old["channel"] == "whatsapp" else phone_in(body.phone)
+            phone = None if old["channel"] == "whatsapp" or not (
+                body.phone.strip() or old["phone"]) else phone_in(body.phone)
             changed = shop.change_customer(conn, customer_id, body.name, phone, body.note)
         return changed
 
@@ -1020,9 +1070,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         with d.pool.connection() as conn:
             key = team.sign_in(conn, login, body.password, settings.staff_api_token)
         if not key:
-            wrong_by_ip[visitor_ip(request)].append(time.monotonic())
-            wrong_by_login[login].append(time.monotonic())
             raise HTTPException(401, "That login ID or password isn't right.")
+        was_right(request, login)
         return {"key": key, "days": team.SESSION_DAYS}
 
     @app.delete("/api/staff/session")
@@ -1051,9 +1100,10 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 team.set_password(conn, user.id, body.old, body.new, settings.staff_api_token,
                                   key_of(authorization))
         except orders.OrderError as error:
-            if error.code == "wrong_password":
-                wrong_by_ip[visitor_ip(request)].append(time.monotonic())
+            if error.code != "wrong_password":
+                was_right(request, user.login)
             raise
+        was_right(request, user.login)
         return {"ok": True}
 
     @app.get("/api/staff/team")
@@ -1304,10 +1354,18 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         return fresh(d, order_id, later)
 
     @app.post("/api/staff/orders/{order_id}/keep")
-    def keep(order_id: OrderId, d: DeskDep, user: Sell, later: BackgroundTasks):
-        """Staff decided against what the customer asked, or have dealt with it."""
+    def keep(order_id: OrderId, d: DeskDep, user: Sell, later: BackgroundTasks,
+             not_paid: bool = False):
+        """Staff decided against what the customer asked, or have dealt with it.
+
+        With `not_paid` the money they said they sent never came. A wish to cancel stays open, as
+        "I've paid" does when only the order is kept."""
         with d.pool.connection() as conn:
-            conn.execute("UPDATE orders SET news = NULL WHERE id = %s", (order_id,))
+            conn.execute("""
+                UPDATE orders SET says_paid = says_paid AND NOT %(p)s,
+                       news = CASE WHEN %(p)s THEN CASE WHEN news = 'cancel_asked' THEN news END
+                                   WHEN says_paid AND news = 'cancel_asked' THEN 'says_paid' END
+                WHERE id = %(id)s""", {"p": not_paid, "id": order_id})
             orders.log_event(conn, order_id, f"staff:{user.id}", "kept")
         return fresh(d, order_id, later)
 

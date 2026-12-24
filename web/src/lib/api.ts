@@ -60,6 +60,8 @@ export type Slip = {
   due_paise: number;
   bill_no: string | null;
   handed_over: boolean;
+  says_paid: boolean;
+  cancel_asked: boolean;
   ready: boolean;
   discount_paise: number;
   delivery_paise: number;
@@ -183,6 +185,8 @@ export type LedgerRow = {
   customer_name: string;
   total_paise: number;
   due_paise: number;
+  /** Everything returned, or still to return. */
+  returns_paise: number;
   approved_at: string;
   handed_over_at: string | null;
   method: PayMethod | null;
@@ -211,6 +215,7 @@ export type SavedBill = {
 };
 
 export type Conversation = {
+  order_count: number;
   messages: ChatMessage[];
   orders: Record<string, Slip>;
   slip: Slip | null;
@@ -330,6 +335,10 @@ export type ShopOrder = {
   payments: Payment[];
   bill_no: string | null;
   credit_no: string | null;
+  /** The customer says they paid to the UPI ID, and nobody has checked yet. */
+  says_paid: boolean;
+  /** Why a bill can't be made yet. */
+  bill_missing: string | null;
   /** What the customer was offered instead, until they answer or the stock comes. */
   offer: {
     status: "open" | "waiting";
@@ -545,6 +554,16 @@ export class ApiError extends Error {
 }
 
 const KEY = "parts-desk-chat";
+export const isChatKey = (key: string | null) => key === KEY || key === null;
+/** The answer belongs to a chat that this browser has left since. */
+export const OTHER_CHAT = -1;
+
+/** The server's own words about a box, such as a wrong phone number. The rest is for programmers. */
+const reasons = (detail: unknown) =>
+  (Array.isArray(detail) ? detail : [])
+    .map((item: { msg?: string }) => item.msg?.match(/^Value error, (.*)/)?.[1])
+    .filter(Boolean)
+    .join(" ");
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await reach(path, init)).json();
@@ -563,7 +582,13 @@ async function reach(path: string, init: RequestInit = {}): Promise<Response> {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const detail = typeof body?.detail === "string" ? body.detail : null;
+    const detail =
+      typeof body?.detail === "string"
+        ? body.detail
+        : response.status === 422
+          ? reasons(body?.detail) ||
+            "Something you entered is too long, too large or not allowed. Check it and try again."
+          : null;
     throw new ApiError(
       detail ?? "The shop's server isn't answering. Try again in a minute.",
       response.status,
@@ -574,12 +599,17 @@ async function reach(path: string, init: RequestInit = {}): Promise<Response> {
 }
 
 async function chat(path: string, init: RequestInit = {}): Promise<Response> {
+  const key = localStorage.getItem(KEY);
+  const left = () => localStorage.getItem(KEY) !== key;
   try {
-    return await reach(`/api/chat/${path}`, {
+    const answer = await reach(`/api/chat/${path}`, {
       ...init,
-      headers: { ...init.headers, "X-Chat-Session": localStorage.getItem(KEY) ?? "" },
+      headers: { ...init.headers, "X-Chat-Session": key ?? "" },
     });
+    if (left()) throw new ApiError("You've signed out since.", OTHER_CHAT);
+    return answer;
   } catch (error) {
+    if (left()) throw new ApiError("You've signed out since.", OTHER_CHAT);
     if (error instanceof ApiError && error.status === 401) localStorage.removeItem(KEY);
     throw error;
   }
@@ -710,7 +740,7 @@ export const photoUrl = (part: Pick<Part, "id" | "image">, small: boolean) =>
   `/api/parts/${part.id}/photo?v=${part.image}${small ? "&small=true" : ""}`;
 export const loadCustomers = (search: string, page: number, size: number, owes = false) =>
   shop<{ customers: Customer[]; total: number }>(
-    `customers?${new URLSearchParams({ search, page: String(page), size: String(size), owes: String(owes) })}`,
+    `customers?${new URLSearchParams({ search: search.slice(0, 60), page: String(page), size: String(size), owes: String(owes) })}`,
   );
 export const changeCustomer = (id: string, to: { name: string; phone: string; note: string }) =>
   shop<Pick<Customer, "id" | "name" | "phone" | "note">>(`customers/${id}`, "PATCH", to);
@@ -814,13 +844,16 @@ export type HsnCheck = { parts: HsnPart[]; usual: HsnCode; tax_mode: TaxMode };
 /** Null goes back to the one in Bill setup. What is left out stays. */
 export type HsnChange = { ids: string[]; hsn?: string | null; gst_rate?: number | null };
 export const findHsn = (q: string) =>
-  shop<{ codes: HsnCode[] }>(`hsn?${new URLSearchParams({ q })}`).then((found) => found.codes);
+  shop<{ codes: HsnCode[] }>(`hsn?${new URLSearchParams({ q: q.slice(0, 60) })}`).then(
+    (found) => found.codes,
+  );
 export const checkHsn = () => shop<HsnCheck>("hsn/check");
 /** `before` holds the changes that undo it. */
 export const setHsnFor = (change: HsnChange) =>
   shop<{ changed: number; before: HsnChange[] }>("hsn", "POST", change);
 export const makeBill = orderStep("bill");
 export const keepOrder = orderStep("keep");
+export const notPaid = orderStep("keep?not_paid=true");
 export const giveBack = (order: ShopOrder, paymentId: string) =>
   shop<ShopOrder>(`orders/${order.id}/refund`, "POST", { payment_id: paymentId });
 export const saveBillTo = (order: ShopOrder, to: BillTo) =>
@@ -888,7 +921,11 @@ const money = new Intl.NumberFormat("en-IN", {
   minimumFractionDigits: 0,
   maximumFractionDigits: 2,
 });
-export const rupees = (paise: number) => `₹${money.format(paise / 100)}`;
+/** Whole rupees stay short, and paise always have two digits. */
+export const rupees = (paise: number) => {
+  const amount = money.format(Math.abs(paise) / 100).replace(/\.(\d)$/, ".$10");
+  return `${paise < 0 ? "-" : ""}₹${amount}`;
+};
 
 /** What can still be promised: the shelf without parts kept for others. */
 export const free = (part: { stock_qty: number | null; held?: number | null }) =>

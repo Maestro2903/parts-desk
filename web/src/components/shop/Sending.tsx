@@ -385,7 +385,13 @@ function Parcel(props: {
       onSubmit={(event) => {
         event.preventDefault();
         act(async (now) => {
-          const next = await saveParcel(now, form, !sent);
+          // Only what is on the screen, not what was typed for another way of sending.
+          const shown = {
+            ...form,
+            vehicle_no: own || (eway && !form.eway_by_carrier) ? form.vehicle_no : "",
+            ...(eway ? {} : { transporter_id: "", eway_no: "", eway_by_carrier: false }),
+          };
+          const next = await saveParcel(now, shown, !sent);
           toast(sent ? "Saved" : now.can_write ? "Sent. The customer knows" : "Marked as sent");
           props.onDone();
           return next;

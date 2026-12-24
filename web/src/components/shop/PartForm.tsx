@@ -58,7 +58,7 @@ export function PartForm(props: {
     <Dialog open={props.open} onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-xl">
         <DialogHeader className="border-b px-6 py-4">
-          <DialogTitle className="text-lg">
+          <DialogTitle className="text-lg wrap-anywhere">
             {props.editing ? `Edit ${props.editing.part.name}` : "Add a part"}
           </DialogTitle>
           <DialogDescription>
@@ -106,7 +106,18 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
     setBusy(true);
     setError(null);
     try {
-      if (old) return props.onSaved(await updatePart(old.id, details));
+      if (old) {
+        // Only what was changed here, so a price someone else just set stays.
+        const before: Record<string, unknown> = { ...old, vehicles: props.editing?.vehicles };
+        const same = (a: unknown, b: unknown) =>
+          Array.isArray(a) && Array.isArray(b)
+            ? [...a].sort().join() === [...b].sort().join()
+            : (a ?? "") === (b ?? "");
+        const changes = Object.fromEntries(
+          Object.entries(details).filter(([key, value]) => !same(value, before[key])),
+        );
+        return props.onSaved(await updatePart(old.id, changes));
+      }
       let part = await addPart({
         ...details,
         stock_qty: Number(text("stock")),
@@ -164,7 +175,7 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
             className={field}
           />
         </Label>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-4">
           <Label text="Brand">
             <input
               name="brand"

@@ -57,6 +57,8 @@ def normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).casefold()
     text = "".join(str(unicodedata.digit(c)) if c.isdigit() and not c.isascii()
                    and unicodedata.digit(c, None) is not None else c for c in text)
+    # Some keyboards add invisible joiners inside Tamil and Hindi words.
+    text = re.sub("[\u200c\u200d\u2060\ufeff]", "", text)
     # Keep letters, digits, combining marks (needed for Tamil and Hindi) and / . inside sizes.
     text = "".join(c if unicodedata.category(c)[0] in "LMN" or c in "/." else " " for c in text)
     text = re.sub(r"(?<!\d)[/.]|[/.](?!\d)", " ", text)

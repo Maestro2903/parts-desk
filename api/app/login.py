@@ -67,8 +67,11 @@ class Login:
                 FROM chat_codes""", {"p": phone, "w": WAIT_SECONDS}).fetchone()
             if sent["just"]:
                 raise OrderError("A code was just sent. Wait 30 seconds for another.", "wait")
-            if sent["hour"] >= PER_PHONE_HOUR or sent["day"] >= self.settings.codes_per_day:
+            if sent["hour"] >= PER_PHONE_HOUR:
                 raise OrderError("Too many codes were sent. Try again in an hour.", "wait")
+            if sent["day"] >= self.settings.codes_per_day:
+                raise OrderError("No more codes can be sent today. Call the shop to order.",
+                                 "wait")
             conn.execute("INSERT INTO chat_codes (id, phone, name, code_hash) "
                          "VALUES (%s, %s, %s, %s)",
                          (code_id, phone, name, self._hash(code_id, code) if code else None))
@@ -106,7 +109,8 @@ class Login:
             if not conn.execute("UPDATE chat_codes SET used = true WHERE id = %s AND NOT used "
                                 "RETURNING id", (code_id,)).fetchone():
                 raise OrderError(OLD, "code_old")
-            refill(conn)
+            if self.settings.sample_history:  # a real shop's stock never fills itself
+                refill(conn)
             customer = self._customer(conn, row["phone"], row["name"])
             conn.execute("""
                 INSERT INTO chat_sessions (key_hash, customer_id, verified, expires_at)
@@ -117,12 +121,14 @@ class Login:
     def _customer(self, conn, phone: str, name: str):
         """The same customer again for a confirmed number. The shop's own name for them stays."""
         return conn.execute("""
-            INSERT INTO customers (channel, external_id, name, phone, is_fake, phone_verified_at)
-            VALUES ('web', %s, %s, %s, %s, CASE WHEN %s THEN now() END)
+            INSERT INTO customers (channel, external_id, name, phone, is_fake, phone_verified_at,
+                                   verified_phone)
+            VALUES ('web', %(id)s, %(name)s, %(phone)s, NOT %(real)s,
+                    CASE WHEN %(real)s THEN now() END, CASE WHEN %(real)s THEN %(phone)s END)
             ON CONFLICT (phone) WHERE channel = 'web' AND phone_verified_at IS NOT NULL
             DO UPDATE SET phone_verified_at = now()
             RETURNING id""",
-            (str(uuid4()), name, phone, not self.real, self.real)).fetchone()["id"]
+            {"id": str(uuid4()), "name": name, "phone": phone, "real": self.real}).fetchone()["id"]
 
     def who(self, key: str) -> dict | None:
         with self.pool.connection() as conn:

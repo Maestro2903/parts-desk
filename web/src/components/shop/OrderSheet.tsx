@@ -1,7 +1,7 @@
 import NumberFlow from "@number-flow/react";
 import { cn } from "cn";
 import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
 import { Extras } from "@/components/shop/Extras";
@@ -77,6 +77,8 @@ export function OrderSheet(props: {
   onAskAgain: () => void;
   onTakeOver: () => void;
   /** Run a payment, handing over, bill or stock step. */
+  typing: boolean;
+  setTyping: (on: boolean) => void;
   onMoney: (change: (order: ShopOrder) => Promise<ShopOrder>) => void;
   /** Show the messages, on screens where they aren't already beside the order. */
   onWrite: () => void;
@@ -220,6 +222,7 @@ export function OrderSheet(props: {
                           name={line.part_name ?? line.raw_text}
                           qty={line.qty}
                           disabled={busy}
+                          onTyping={props.setTyping}
                           onChange={(qty) => change(index, { qty })}
                         />
                       )}
@@ -354,7 +357,7 @@ export function OrderSheet(props: {
                 <Kbd className="max-lg:hidden">D</Kbd>
               </Button>
               <Button
-                disabled={busy || blocker !== null}
+                disabled={busy || blocker !== null || props.typing}
                 onClick={props.onApprove}
                 className="h-10 flex-1 px-5 tabular-nums sm:flex-none"
               >
@@ -419,7 +422,9 @@ export function OrderSheet(props: {
             <DialogTitle className="text-lg">Cancel order {order.order_no}?</DialogTitle>
             <DialogDescription>
               Its parts go back in stock{inPerson ? "" : " and the customer is told"}.{" "}
-              {refundNote(order)} This can't be undone. Choose a reason for your records.
+              {refundNote(order)}{" "}
+              {order.says_paid && "They say they paid by UPI, so check your UPI app first."} This
+              can't be undone. Choose a reason for your records.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
@@ -508,16 +513,37 @@ function Quantity(props: {
   name: string;
   qty: number | null;
   disabled: boolean;
+  onTyping: (on: boolean) => void;
   onChange: (qty: number) => void;
 }) {
-  const [text, setText] = useState(props.qty?.toString() ?? "");
+  const { disabled, onTyping } = props;
+  const saved = props.qty?.toString() ?? "";
+  const [text, setText] = useState(saved);
+  const sent = useRef<string | null>(null);
+  const changed = text !== saved;
+  const save = () => {
+    const qty = Number(text);
+    if (disabled || sent.current === text || !changed) return;
+    if (qty < 1) return setText(saved);
+    sent.current = text;
+    props.onChange(qty);
+  };
   // Wait for typing to stop, so 12 isn't saved as 1 first.
   useEffect(() => {
-    const qty = Number(text);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 9999 || qty === props.qty) return;
-    const timer = setTimeout(() => props.onChange(qty), 500);
+    if (disabled || !changed || Number(text) < 1) return;
+    if (sent.current === text) {
+      // It came back unsaved, and the reason shows below. Trying the same again won't help.
+      sent.current = null;
+      setText(saved);
+      return;
+    }
+    const timer = setTimeout(save, 500);
     return () => clearTimeout(timer);
-  });
+  }, [text, disabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    onTyping(changed);
+    return () => onTyping(false);
+  }, [changed, onTyping]);
   const step = (by: number) => setText(String(Math.max(1, (Number(text) || 0) + by)));
   const button =
     "grid size-9 place-items-center text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-40";
@@ -544,6 +570,8 @@ function Quantity(props: {
         disabled={props.disabled}
         aria-label={`Quantity of ${props.name}`}
         onChange={(event) => setText(event.target.value.replace(/\D/g, "").slice(0, 4))}
+        onBlur={save}
+        onKeyDown={(event) => event.key === "Enter" && save()}
         className="w-9 bg-transparent text-center text-base font-medium tabular-nums outline-none focus-visible:bg-accent sm:text-sm"
       />
       <button type="button" className={button} disabled={props.disabled} onClick={() => step(1)}>

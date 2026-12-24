@@ -196,7 +196,13 @@ export function PaymentsPage() {
                       )}
                     </td>
                     <td className="text-right font-medium">
-                      {rupees(tab === "unpaid" ? order.due_paise : order.total_paise)}
+                      {rupees(
+                        tab === "unpaid"
+                          ? order.due_paise
+                          : tab === "returns"
+                            ? order.returns_paise
+                            : order.total_paise,
+                      )}
                       {order.state === "part" && (
                         <span className="block text-[0.8125rem] font-normal text-muted-foreground">
                           left of {rupees(order.total_paise)}

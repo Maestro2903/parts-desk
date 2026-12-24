@@ -1,5 +1,6 @@
 """Find catalogue parts for a customer's words. Confidence is computed here, never by a model."""
 
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -144,6 +145,14 @@ def match_part(conn: Connection, texts: list[str], vehicle_text: str | None,
                 fits = not (vehicle and part.models) or vehicle in part.models
                 found = Candidate(part.id, part.sku, part.name, 1.0)
                 return Match("sku", fits, [found], vehicle)
+
+    # The whole name, as the customer's own parts list and "Order again" write it.
+    for text in [*texts, said or ""]:
+        name = re.sub(r"(?: x)? \d+$", "", normalise(text))
+        named = [p for p in parts if name and normalise(p.name) in (name, normalise(text))]
+        if len(named) == 1:
+            found = Candidate(named[0].id, named[0].sku, named[0].name, 1.0)
+            return Match("name", True, [found], vehicle)
 
     fitting = [p for p in parts if not p.models or not vehicle or vehicle in p.models]
     queries = [q for q in (query_words(t) for t in texts) if q]

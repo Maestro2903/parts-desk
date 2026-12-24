@@ -81,13 +81,14 @@ def usual(name: str) -> str | None:
 def search(text: str, limit: int = 12) -> list[dict]:
     """By the start of a code, or by words anywhere in what it covers."""
     text = text.strip().lower()
-    if not text:
-        return []
-    if text.isdigit():
+    if re.fullmatch(r"[0-9 ]+", text):
+        text = text.replace(" ", "")
         found = [c for c in codes() if len(c) >= 4 and c.startswith(text)]
         found.sort(key=lambda c: (c != text, len(c), c))
     else:
         words = re.findall(r"[a-z0-9]+", text)
+        if not words:
+            return []
         stems = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words]
         own = usual(text)
         found = [c for c in codes() if len(c) >= 4 and all(w in _whole(c) for w in stems)]

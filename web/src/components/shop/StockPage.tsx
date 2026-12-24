@@ -33,7 +33,7 @@ type SortBy = "name" | "category" | "stock_qty" | "price_paise";
 
 const fits: Record<Level, (part: Part) => boolean> = {
   all: (part) => part.active,
-  low: (part) => part.active && part.stock_qty > 0 && part.stock_qty <= part.min_stock,
+  low: (part) => part.active && part.stock_qty <= part.min_stock,
   out: (part) => part.active && part.stock_qty === 0,
   archived: (part) => !part.active,
 };
@@ -80,13 +80,17 @@ function Stock() {
   const edits = can("parts");
   const view = useView();
   const [typed, setTyped] = useState(view.search);
+  const box = useRef<HTMLInputElement>(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const table = useRef<HTMLDivElement>(null);
   const { search, level, category, by, up, size } = view;
 
-  useEffect(() => setTyped(search), [search]);
+  // The address follows the box while someone types, never the other way round.
+  useEffect(() => {
+    if (document.activeElement !== box.current) setTyped(search);
+  }, [search]);
 
   // Counts follow the search and category, so each tab says what it would show.
   const found = useMemo(
@@ -245,6 +249,7 @@ function Stock() {
           ))}
         </div>
         <SearchBox
+          inputRef={box}
           value={typed}
           onChange={(text) => {
             setTyped(text);
@@ -391,7 +396,6 @@ function Stock() {
                       <span className="flex items-center gap-2">
                         {can("stock") ? (
                           <Cell
-                            key={part.stock_qty}
                             label={`Stock of ${part.name}`}
                             value={part.stock_qty}
                             shown={String(part.stock_qty)}
@@ -416,7 +420,6 @@ function Stock() {
                     <td className="text-right">
                       {edits ? (
                         <Cell
-                          key={part.price_paise}
                           label={`Price of ${part.name} in rupees`}
                           value={part.price_paise / 100}
                           shown={rupees(part.price_paise)}
@@ -502,10 +505,15 @@ function Cell(props: {
 }) {
   const [text, setText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const byKey = useRef(false);
   if (text === null) {
     return (
       <button
         type="button"
+        ref={(button) => {
+          if (button && byKey.current) button.focus();
+          byKey.current = false;
+        }}
         aria-label={`${props.label}: ${props.shown}. Change`}
         onClick={() => setText(String(props.value))}
         className={cn(
@@ -519,13 +527,11 @@ function Cell(props: {
   }
   const commit = async () => {
     const value = Number(text);
-    if (
-      text.trim() === "" ||
-      !Number.isFinite(value) ||
-      value < (props.min ?? 0) ||
-      value === props.value
-    )
+    if (text.trim() === "" || value === props.value) return setText(null);
+    if (!Number.isFinite(value) || value < (props.min ?? 0)) {
+      toast.error(`${text} can't be saved. Nothing was changed.`);
       return setText(null);
+    }
     setBusy(true);
     await props.onSave(value);
     setBusy(false);
@@ -544,8 +550,10 @@ function Cell(props: {
       }
       onBlur={() => void commit()}
       onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        byKey.current = true;
         if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") setText(null);
+        else setText(null);
       }}
       className={cn(
         "h-8 w-20 rounded-md bg-card px-2 text-base font-medium tabular-nums ring-2 ring-ring outline-none sm:text-sm",

@@ -22,6 +22,7 @@ export function SignIn(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const codeBox = useRef<HTMLInputElement>(null);
+  const entered = useRef(false);
 
   useEffect(() => {
     if (left <= 0) return;
@@ -53,6 +54,7 @@ export function SignIn(props: {
   const ask = () =>
     attempt(async () => {
       const made = await askForCode(phone.trim(), name.trim());
+      entered.current = false;
       setSent(made);
       setCode("");
       setLeft(made.wait);
@@ -61,7 +63,9 @@ export function SignIn(props: {
   const enter = (typed: string) =>
     attempt(async () => {
       if (!sent) return;
-      await enterCode(sent.id, typed);
+      // The code works once. After that, only opening the chat can fail.
+      if (!entered.current) await enterCode(sent.id, typed);
+      entered.current = true;
       await props.onDone();
     });
 
@@ -79,12 +83,8 @@ export function SignIn(props: {
 
   const bad = { "aria-describedby": error ? `${id}-error` : undefined };
   return (
-    <form
-      noValidate
-      onSubmit={submit}
-      className="shrink-0 border-t bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
-    >
-      <div className="mx-auto max-w-3xl">
+    <form noValidate onSubmit={submit} className="rounded-2xl bg-card p-4 shadow-card short:py-2.5">
+      <div key={sent ? "code" : "phone"} className="animate-in duration-300 fade-in-0">
         <h2 className="font-semibold">
           {sent ? "Enter your code" : props.waiting ? "Sign in to send it" : "Sign in to order"}
         </h2>
@@ -104,7 +104,7 @@ export function SignIn(props: {
             )}
           </p>
         ) : (
-          <p className="text-[0.8125rem] text-muted-foreground">
+          <p className="text-[0.8125rem] text-muted-foreground short:hidden">
             We check your number with a code. The shop calls it only about your orders.
           </p>
         )}
@@ -161,34 +161,36 @@ export function SignIn(props: {
             </div>
           </>
         ) : (
-          <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-            <input
-              id="chat-sign-in"
-              aria-label="Your name"
-              placeholder="Your name"
-              autoComplete="name"
-              required
-              maxLength={60}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              aria-invalid={error && !name.trim() ? true : undefined}
-              {...bad}
-              className={box}
-            />
-            <input
-              type="tel"
-              aria-label="Your phone number"
-              placeholder="Phone number"
-              autoComplete="tel"
-              required
-              maxLength={30}
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
-              aria-invalid={error && name.trim() ? true : undefined}
-              {...bad}
-              className={box}
-            />
-            <Button type="submit" disabled={busy} className="h-11 px-6">
+          <div className="mt-3 grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1fr_auto] short:mt-1.5">
+            <label className="grid gap-1 font-medium">
+              Name
+              <input
+                id="chat-sign-in"
+                autoComplete="name"
+                required
+                maxLength={60}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                aria-invalid={error && !name.trim() ? true : undefined}
+                {...bad}
+                className={box}
+              />
+            </label>
+            <label className="grid gap-1 font-medium">
+              Phone number
+              <input
+                type="tel"
+                autoComplete="tel"
+                required
+                maxLength={30}
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                aria-invalid={error && name.trim() ? true : undefined}
+                {...bad}
+                className={box}
+              />
+            </label>
+            <Button type="submit" disabled={busy} className="h-11 px-6 max-sm:col-span-2">
               {busy ? "Sending" : "Get code"}
             </Button>
           </div>

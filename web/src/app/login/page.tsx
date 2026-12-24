@@ -25,6 +25,8 @@ const EXAMPLE: Slip = {
   paid_paise: 0,
   due_paise: 0,
   bill_no: null,
+  says_paid: false,
+  cancel_asked: false,
   handed_over: false,
   ready: false,
   discount_paise: 0,

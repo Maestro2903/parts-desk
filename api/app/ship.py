@@ -161,9 +161,9 @@ class Dispatch:
 
     def arrived(self, order_id, staff_id) -> None:
         with self.pool.connection() as conn:
-            orders.lock(conn, order_id)
+            order = orders.lock(conn, order_id)
             parcel = self._live(conn, order_id)
-            if not parcel or not parcel["sent_at"]:
+            if order["status"] != "confirmed" or not parcel or not parcel["sent_at"]:
                 raise OrderError("This order hasn't been sent.", "stale")
             if parcel["delivered_at"]:
                 return

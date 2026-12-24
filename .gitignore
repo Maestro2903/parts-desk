@@ -9,6 +9,7 @@ __pycache__/
 node_modules/
 out/
 .next/
+test-results/
 next-env.d.ts
 *.tsbuildinfo
 .wrangler/

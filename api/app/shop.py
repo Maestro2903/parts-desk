@@ -164,13 +164,14 @@ def part_detail(conn: Connection, part_id) -> dict | None:
 def _check_name(conn: Connection, name: str, part_id=None) -> None:
     if conn.execute("SELECT 1 FROM parts WHERE active AND lower(name) = lower(%s) "
                     "AND id IS DISTINCT FROM %s", (name, part_id)).fetchone():
-        raise PartError(f"{name} is already in the list.")
+        raise PartError(f"{name} is already in the list. Give one of them another name.")
 
 
 def update_part(conn: Connection, part_id, staff_id, changes: dict, reason: str = "count",
                 note: str = "") -> dict | None:
     """Save new values and write each change into the part's history."""
-    before = conn.execute("SELECT * FROM parts WHERE id = %s FOR UPDATE", (part_id,)).fetchone()
+    before = conn.execute("SELECT * FROM parts WHERE id = %s FOR NO KEY UPDATE",
+                          (part_id,)).fetchone()
     if not before:
         return None
     changes = dict(changes)
@@ -225,7 +226,7 @@ def _set_vehicles(conn: Connection, part_id, vehicles: list[str]) -> bool:
 def move_stock(conn: Connection, part_id, staff_id, reason: str, qty: int, note: str
                ) -> dict | None:
     """Add or take from the count as it is now, so a sale made meanwhile is never lost."""
-    row = conn.execute("SELECT stock_qty FROM parts WHERE id = %s FOR UPDATE",
+    row = conn.execute("SELECT stock_qty FROM parts WHERE id = %s FOR NO KEY UPDATE",
                        (part_id,)).fetchone()
     if not row:
         return None
@@ -242,7 +243,7 @@ def bulk(conn: Connection, staff_id, ids: list, price_percent: float | None,
          min_stock: int | None, active: bool | None) -> int:
     """One change for many parts, all or nothing. New prices are rounded to a whole rupee."""
     rows = conn.execute("SELECT id, price_paise FROM parts WHERE id = ANY(%s) ORDER BY id "
-                        "FOR UPDATE", (ids,)).fetchall()
+                        "FOR NO KEY UPDATE", (ids,)).fetchall()
     for row in rows:
         change = {}
         if price_percent is not None:
@@ -269,13 +270,16 @@ def import_parts(conn: Connection, staff_id, rows: list[dict], save: bool) -> li
         data = {k: v for k, v in row.items() if v is not None}
         sku = data.pop("sku", "").strip().lower()
         old = known.get(sku) if sku else None
+        # Two parts that already share a name may keep it.
+        named = not old or old["name"].lower() != data["name"].lower()
         problem = None
         if sku and not old:
             problem = f"No part has the number {sku.upper()}. Leave it empty to add a new part."
-        elif sku in seen_numbers or data["name"].lower() in seen_names:
+        elif sku in seen_numbers or named and data["name"].lower() in seen_names:
             problem = "This part is in the file twice."
-        elif any(p["active"] and p["name"].lower() == data["name"].lower() and p is not old
-                 for p in known.values()):
+        elif named and any(p["active"] and p["name"].lower() == data["name"].lower()
+                           and p is not old
+                           for p in known.values()):
             problem = "Another part already has this name."
         if sku:
             seen_numbers.add(sku)
@@ -305,9 +309,10 @@ def add_part(conn: Connection, staff_id, name: str, category: str, price_paise: 
              gst_rate: float | None = None) -> dict:
     # A part for one bike carries the bike in its name, like the rest of the list.
     full = f"{name} - {VEHICLES[vehicles[0]][0]} {vehicles[0]}" if len(vehicles) == 1 else name
+    # Before the name check, so the same part added twice at once is caught.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('new part number'))")
     _check_name(conn, full)
     _check_hsn(hsn)
-    conn.execute("SELECT pg_advisory_xact_lock(hashtext('new part number'))")
     code = CODE[category]
     last = conn.execute(r"SELECT coalesce(max(substring(sku FROM '\d+$')::int), 100) AS n "
                         r"FROM parts WHERE sku ~ %s", (rf"^{code}-\d+$",)).fetchone()["n"]
@@ -332,7 +337,7 @@ def add_name(conn: Connection, part_id, alias: str) -> None:
 
 
 def remove_name(conn: Connection, part_id, name_id: int) -> None:
-    conn.execute("SELECT 1 FROM parts WHERE id = %s FOR UPDATE", (part_id,))
+    conn.execute("SELECT 1 FROM parts WHERE id = %s FOR NO KEY UPDATE", (part_id,))
     left = conn.execute("SELECT count(*) AS n FROM part_aliases WHERE part_id = %s",
                         (part_id,)).fetchone()["n"]
     if left <= 1:
@@ -364,9 +369,14 @@ def change_customer(conn: Connection, customer_id, name: str, phone: str | None,
         UPDATE customers c SET name = %s, note = %s,
                phone = CASE WHEN channel = 'whatsapp' THEN phone ELSE %s END,
                -- The customer confirmed the old number, not this one.
-               phone_verified_at = CASE WHEN phone = %s THEN phone_verified_at END
+               -- Putting back the number they confirmed undoes a typing mistake.
+               phone_verified_at = CASE
+                   WHEN phone = %s THEN phone_verified_at
+                   WHEN verified_phone = %s AND NOT EXISTS (
+                       SELECT 1 FROM customers x WHERE x.channel = 'web' AND x.phone = %s
+                       AND x.phone_verified_at IS NOT NULL) THEN now() END
         WHERE id = %s RETURNING id::text, name, {PHONE} AS phone, note""",  # noqa: S608
-        (name, note, phone, phone, customer_id)).fetchone()
+        (name, note, phone, phone, phone, phone, customer_id)).fetchone()
 
 
 def customer_orders(conn: Connection, customer_id) -> list[dict]:

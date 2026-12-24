@@ -63,8 +63,21 @@ export function BillSetupPage() {
   useEffect(() => {
     if (!changed) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    // Links inside the app don't unload the page, so they are asked about here.
+    const ask = (event: MouseEvent) => {
+      const link = (event.target as Element).closest?.("a[href]");
+      if (!link || link.getAttribute("target") === "_blank" || event.metaKey || event.ctrlKey)
+        return;
+      if (window.confirm("Leave without saving your changes?")) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    document.addEventListener("click", ask, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", ask, true);
+    };
   }, [changed]);
 
   const act = async (work: () => Promise<BillSetup>, done: string, keepDraft = false) => {
@@ -78,6 +91,8 @@ export function BillSetupPage() {
       toast.success(done);
     } catch (problem) {
       setError(says(problem));
+      // The form is long, and the message at its top may be out of sight.
+      toast.error(says(problem));
     } finally {
       setBusy(false);
     }
@@ -182,7 +197,7 @@ export function BillSetupPage() {
                   <Field
                     label="Shop name"
                     required
-                    maxLength={90}
+                    maxLength={60}
                     value={draft.name}
                     onChange={(name) => set({ name })}
                   />
@@ -304,6 +319,7 @@ export function BillSetupPage() {
                         when you edit it in Stock.{" "}
                         <Link
                           href="/shop/hsn"
+                          target="_blank"
                           className="text-foreground underline underline-offset-4"
                         >
                           Check every part's code

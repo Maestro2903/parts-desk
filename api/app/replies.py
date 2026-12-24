@@ -224,6 +224,10 @@ def order_sent(order: dict, language: str) -> str:
     text = f"{order_lines(order, language)}\n"
     known = sum(x["line_total_paise"] for x in order["lines"]
                 if x["part_id"] and x["qty"] and x["stock_ok"])
+    if complete:
+        text += "".join(say(key, language, total=rupees(order[f"{key}_paise"])) + "\n"
+                        for key in ("discount", "delivery") if order[f"{key}_paise"])
+        known = order["total_paise"]
     if known:
         text += say("total" if complete else "partial_total", language, total=rupees(known)) + "\n"
     return text + "\n" + say("sent", language, no=order["order_no"])

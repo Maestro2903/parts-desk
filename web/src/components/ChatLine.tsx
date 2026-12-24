@@ -4,7 +4,7 @@ import { time } from "@/lib/api";
 
 /** Makes web addresses in a message tappable. */
 function linked(text: string) {
-  return text.split(/(https:\/\/\S+)/).map((piece, index) =>
+  return text.split(/(https:\/\/\S*[^\s.,;:!?)\]])/).map((piece, index) =>
     index % 2 ? (
       <a
         key={index}
@@ -36,6 +36,8 @@ export function ChatLine(props: {
   time?: string;
   read: boolean;
   compact?: boolean;
+  /** It just arrived, so it moves in. */
+  fresh?: boolean;
   /** Why this reply never reached the customer. Only staff see it. */
   problem?: string | null;
 }) {
@@ -46,11 +48,13 @@ export function ChatLine(props: {
       <div
         className={cn(
           "w-fit max-w-[85%] rounded-[1.125rem] px-3.5 py-2 leading-normal wrap-anywhere whitespace-pre-line",
-          props.compact ? "text-[0.875rem]" : "text-[0.9688rem] sm:max-w-[34rem]",
+          props.compact ? "text-[0.875rem]" : "text-[0.9688rem] sm:max-w-[min(80%,34rem)]",
           mine ? "bg-sent" : "bg-card shadow-[0_0_0_1px_var(--edge)]",
           mine ? !first && "rounded-tr-md" : !first && "rounded-tl-md",
           mine ? "rounded-br-md" : "rounded-bl-md",
           !last && "mb-0",
+          props.fresh && "animate-bubble",
+          mine ? "origin-bottom-right" : "origin-bottom-left",
         )}
       >
         {props.by && <span className="block text-xs font-semibold text-brand">{props.by}</span>}
@@ -60,7 +64,14 @@ export function ChatLine(props: {
           {props.time && time(props.time)}
           {mine && (
             <>
-              <Tick className={cn("size-3.5", props.read && "text-brand")} aria-hidden="true" />
+              <Tick
+                key={String(props.read)}
+                className={cn(
+                  "size-3.5 animate-in duration-300 fade-in-0",
+                  props.read && "text-brand",
+                )}
+                aria-hidden="true"
+              />
               <span className="sr-only">{props.read ? "Read" : "Sending"}</span>
             </>
           )}

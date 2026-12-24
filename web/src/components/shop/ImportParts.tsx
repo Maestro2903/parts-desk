@@ -56,6 +56,8 @@ export const download = (parts: Part[]) => {
 
 /** Read CSV text, allowing for quotes, commas and line breaks inside a cell. */
 const readCsv = (text: string) => {
+  // Download puts ' before a cell that a spreadsheet would run as a formula.
+  const clean = (cell: string) => cell.trim().replace(/^'(?=[=+\-@])/, "");
   const rows: string[][] = [[]];
   let value = "";
   let quoted = false;
@@ -68,12 +70,12 @@ const readCsv = (text: string) => {
       else quoted = false;
     } else if (letter === '"') quoted = true;
     else if (letter === "," || letter === "\n") {
-      rows[rows.length - 1].push(value.trim().replace(/^'(?=[=+\-@])/, ""));
+      rows[rows.length - 1].push(clean(value));
       value = "";
       if (letter === "\n") rows.push([]);
     } else if (letter !== "\r") value += letter;
   }
-  rows[rows.length - 1].push(value.trim());
+  rows[rows.length - 1].push(clean(value));
   return rows
     .map((cells, index) => ({ line: index + 1, cells }))
     .filter((row) => row.cells.some(Boolean));
@@ -194,7 +196,10 @@ function Steps(props: { onClose: () => void; onSaved: (count: number) => void })
               if (!chosen) return;
               setPreview(null);
               void run(async () => {
-                const read = parse(await chosen.text());
+                const text = await chosen.text();
+                if (text.includes("\ufffd"))
+                  throw new Error("Some letters can't be read. Save the file as CSV UTF-8.");
+                const read = parse(text);
                 const found = await importParts(read.rows, false);
                 setFile(read);
                 setPreview(found.rows);

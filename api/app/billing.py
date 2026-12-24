@@ -178,7 +178,7 @@ def _data(shop: dict, order_no: int, to: dict, lines: list[dict], discount: int 
     return data
 
 
-def _for_order(conn: Connection, order_id) -> dict:
+def _for_order(conn: Connection, order_id, at_counter: bool) -> dict:
     order = conn.execute(f"""
         SELECT o.order_no, o.discount_paise, o.delivery_paise, o.send_to,
                c.name, c.channel, c.bill_to, {PHONE} AS phone
@@ -188,12 +188,14 @@ def _for_order(conn: Connection, order_id) -> dict:
         SELECT p.id::text, p.hsn, p.gst_rate FROM parts p
         JOIN order_lines l ON l.part_id = p.id WHERE l.order_id = %s""", (order_id,))}
     # Goods that are sent are taxed where they arrive, unless the buyer gave a billing state.
+    # Collected at the counter, they are taxed in the shop's state.
     sent = order["send_to"]
+    arrive = (sent and not at_counter and sent["state"]) or ""
     to = {"name": order["bill_to"].get("name") or (sent and sent["name"]) or order["name"],
           "phone": order["phone"] or "",
           "address": order["bill_to"].get("address") or in_words(sent),
           "gstin": order["bill_to"].get("gstin", ""),
-          "state": order["bill_to"].get("state") or (sent and sent["state"]) or ""}
+          "state": order["bill_to"].get("state") or arrive}
     return _data(profile(conn), order["order_no"], to, [
         {"name": x["part_name"], "qty": x["qty"], "unit": x["unit"],
          "price_paise": x["unit_price_paise"], "total_paise": x["line_total_paise"],
@@ -212,7 +214,7 @@ def missing(conn: Connection, order: dict) -> str | None:
     return None
 
 
-def issue(conn: Connection, order_id) -> dict:
+def issue(conn: Connection, order_id, at_counter: bool = False) -> dict:
     """Make the bill, or return the one already made."""
     order = conn.execute("""
         SELECT o.*, c.bill_to FROM orders o JOIN customers c ON c.id = o.customer_id
@@ -224,7 +226,7 @@ def issue(conn: Connection, order_id) -> dict:
         raise OrderError("Only an approved order can be billed.")
     if reason := missing(conn, order):
         raise OrderError(reason, "bill_details")
-    data = _for_order(conn, order_id)
+    data = _for_order(conn, order_id, at_counter)
     return _save(conn, order_id, "bill", profile(conn)["prefix"], data)
 
 

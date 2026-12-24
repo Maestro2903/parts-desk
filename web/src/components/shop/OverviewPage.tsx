@@ -280,7 +280,7 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
               </Link>
             </div>
             {data.low_stock.length === 0 ? (
-              <p className="mt-3 text-muted-foreground">Every part has more than 3 in stock.</p>
+              <p className="mt-3 text-muted-foreground">No part is running low.</p>
             ) : (
               <ul className="mt-2.5 divide-y">
                 {data.low_stock.map((part) => {

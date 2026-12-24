@@ -50,6 +50,9 @@ def webhook_secret(settings: Settings) -> str:
                     hashlib.sha256).hexdigest()[:32]
 
 
+AT_ONCE = 6  # messages read at the same time; the pool in db.py has room for two connections each
+
+
 class LimitReached(Exception):
     pass
 
@@ -63,12 +66,16 @@ class Desk:
         self.hear = media.Listener(settings) if settings.elevenlabs_api_key else None
         self.look = media.Looker(settings) if settings.anthropic_api_key else None
         self.sending = threading.Lock()
+        # Reading a message holds a connection and can need a second one, so only some are read at
+        # once. The rest wait here without a connection, and one customer can't take every place.
+        self.room = threading.BoundedSemaphore(AT_ONCE)
+        self.turns = [threading.Lock() for _ in range(64)]
         self.login = Login(pool, settings)
         self.till = Till(pool, settings, razorpay or Razorpay(
             settings.razorpay_key_id, settings.razorpay_key_secret, webhook_secret(settings)),
             self._tell)
         self.dispatch = Dispatch(pool, self.till.link, self._tell)
-        self.watch = Watch(pool, settings, self.whatsapp.sandbox, also=self.till.sweep)
+        self.watch = Watch(pool, settings, self.whatsapp.sandbox, also=self._tidy_up)
 
     # Receiving
 
@@ -96,6 +103,9 @@ class Desk:
         with self.pool.connection() as conn:
             known = self._find(conn, customer, external_id)
             if not known:
+                # One at a time, so messages sent at once are all counted.
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))",
+                             (str(customer["id"]),))
                 self._check_limits(conn, customer["id"])
                 conn.execute("""
                     INSERT INTO messages (channel, external_id, customer_id, direction, kind,
@@ -133,10 +143,15 @@ class Desk:
 
     def process(self, message_id) -> None:
         """Handle one message in a single transaction, so a crash leaves nothing half done."""
+        with self.pool.connection() as conn:
+            owner = conn.execute("SELECT customer_id FROM messages WHERE id = %s",
+                                 (message_id,)).fetchone()["customer_id"]
+        with self.turns[hash(owner) % len(self.turns)], self.room:
+            self._process(message_id, owner)
+
+    def _process(self, message_id, owner) -> None:
         try:
             with self.pool.connection() as conn:
-                owner = conn.execute("SELECT customer_id FROM messages WHERE id = %s",
-                                     (message_id,)).fetchone()["customer_id"]
                 # One message at a time per customer. A repeat waits here, then sees it is done.
                 conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                              (str(owner),))
@@ -184,6 +199,11 @@ class Desk:
                                say("trouble", customer["language"]))
             raise
 
+    def _tidy_up(self) -> None:
+        self.till.sweep()
+        if self.retry_unfinished():
+            self.deliver()
+
     def retry_unfinished(self) -> int:
         """Pick up messages left behind by a restart."""
         with self.pool.connection() as conn:
@@ -219,11 +239,14 @@ class Desk:
         """Handle a plain "cancel", and an answer to something staff wrote, without the agent."""
         if normalise(message["body"]) in CANCEL:
             open_orders = conn.execute("""
-                SELECT id, order_no FROM orders WHERE customer_id = %s
+                SELECT id, order_no, status FROM orders WHERE customer_id = %s
                 AND (status IN ('collecting', 'awaiting_approval') OR (status = 'confirmed'
                      AND payable AND handed_over_at IS NULL
                      AND approved_at > now() - interval '7 days'))""",
                 (customer["id"],)).fetchall()
+            # The one they were just asked about, if there is one.
+            open_orders = ([x for x in open_orders if x["status"] == "collecting"]
+                           or open_orders)
             if len(open_orders) == 1:  # with more than one, staff ask which
                 order = open_orders[0]
                 done = self._withdraw(conn, order["id"], customer["id"])
@@ -232,6 +255,9 @@ class Desk:
                 return {"reply": say("withdrawn" if done else "cancel_asked",
                                      customer["language"], no=order["order_no"]),
                         "order_id": order["id"], "lines_read": False}
+        # Staff who take over now wait until this answer is in, or it waits for them.
+        conn.execute("SELECT 1 FROM orders WHERE customer_id = %s AND status = 'collecting' "
+                     "FOR UPDATE", (customer["id"],))
         answered = self._to_offer(conn, message, customer)
         if answered:
             return answered
@@ -585,14 +611,17 @@ class Desk:
             return orders.get_order(conn, order_id)
 
     def withdraw(self, customer: dict, order_no: int) -> None:
-        with self.pool.connection() as conn:
+        with self.room, self.pool.connection() as conn:
             row = conn.execute("SELECT id FROM orders WHERE order_no = %s AND customer_id = %s",
                                (order_no, customer["id"])).fetchone()
             if not row:
                 raise orders.OrderError("Order not found.")
             done = self._withdraw(conn, row["id"], customer["id"])
             order = orders.get_order(conn, row["id"])
-            self._tell(conn, order, f"{'cancelled' if done else 'asked'}:{order['id']}",
+            # Asking again after the shop said no gets a reply too. A double tap gets only one.
+            times = conn.execute("SELECT count(*) AS n FROM order_events WHERE order_id = %s "
+                                 "AND action = 'cancel_asked'", (row["id"],)).fetchone()["n"]
+            self._tell(conn, order, f"{'cancelled' if done else f'asked{times}'}:{order['id']}",
                        say("withdrawn" if done else "cancel_asked", order["language"],
                            no=order["order_no"]))
 

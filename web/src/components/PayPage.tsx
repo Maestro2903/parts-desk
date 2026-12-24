@@ -62,6 +62,8 @@ export function PayPage({ token }: { token: string }) {
           if (stop) return;
           setPage(found);
           if (!owing(found.pay_state)) break;
+          // They may have come back without paying, so the buttons return while this goes on.
+          if (turn === 1) setChecking(false);
         } catch (failed) {
           if (turn === 5) setProblem(says(failed));
         }
@@ -242,7 +244,7 @@ export function PayPage({ token }: { token: string }) {
               )}
             </div>
           )}
-          {problem && (
+          {problem && !asking && (
             <p role="alert" className="mt-3 text-destructive">
               {problem}
             </p>
@@ -307,6 +309,11 @@ export function PayPage({ token }: { token: string }) {
               />
             ) : (
               address.now && <AddressLines to={address.now} />
+            )}
+            {problem && asking && (
+              <p role="alert" className="mt-3 text-destructive">
+                {problem}
+              </p>
             )}
           </section>
         )}

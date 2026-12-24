@@ -28,6 +28,7 @@ import {
   handOver,
   keepOrder,
   makeBill,
+  notPaid,
   markPaid,
   owing,
   payPage,
@@ -115,7 +116,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
           text={
             order.pay_state === "paid"
               ? "They have already paid, so it's the shop's decision."
-              : "They have the parts, a bill or paid some of it, so it's the shop's decision."
+              : "They have the parts, a bill or say they paid, so it's the shop's decision."
           }
         >
           {can("refund") && (
@@ -130,7 +131,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
           )}
         </Notice>
       )}
-      {news === "says_paid" && due && taker && (
+      {order.says_paid && due && taker && (
         <Notice
           title="The customer says they paid by UPI"
           text={`Look for ${rupees(order.due_paise)} in your UPI app before you confirm it.`}
@@ -138,7 +139,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
           <Button size="sm" disabled={busy} onClick={() => act((now) => markPaid(now, "upi", ""))}>
             Money received
           </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => act(keepOrder)}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => act(notPaid)}>
             Not received
           </Button>
         </Notice>
@@ -221,6 +222,12 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
                 : "Never handed over"}
             {order.bill_no ? `, bill ${order.bill_no}` : ""}
           </p>
+          {order.bill_missing && (
+            <p className="basis-full text-[0.8125rem] text-look">
+              No bill yet. {order.bill_missing}
+              {taker && " Add them under Bill details."}
+            </p>
+          )}
           {!order.bill_no && confirmed && taker && (
             <>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDetailing(true)}>
@@ -291,6 +298,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
           </DialogHeader>
           <Take
             due={order.due_paise}
+            billed={!order.bill_missing}
             onTake={(method, note, amount) => {
               setTaking(false);
               act((now) => markPaid(now, method, note, amount));
@@ -418,6 +426,8 @@ function Paid(props: { payment: Payment; busy: boolean; onReturn: (() => void) |
 
 function Take(props: {
   due: number;
+  /** Nothing is missing for the bill. */
+  billed: boolean;
   onTake: (method: PayMethod, note: string, amount: number) => void;
 }) {
   const { due } = props;
@@ -459,7 +469,9 @@ function Take(props: {
           {wrong ??
             (amount < due
               ? `${rupees(due - amount)} will be left to pay.`
-              : "This pays it off, and the bill is made.")}
+              : props.billed
+                ? "This pays it off, and the bill is made."
+                : "This pays it off. The bill still needs their name and address.")}
         </span>
       </label>
       <label className="grid gap-1.5 font-medium">
@@ -551,7 +563,7 @@ function Details(props: {
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="max-h-72">
-            <SelectItem value="same">Same state as the shop</SelectItem>
+            <SelectItem value="same">Where the parts are delivered or collected</SelectItem>
             {STATES.map(([code, name]) => (
               <SelectItem key={code} value={code}>
                 {name}
@@ -560,7 +572,7 @@ function Details(props: {
           </SelectContent>
         </Select>
         <span className="text-[0.8125rem] font-normal text-muted-foreground">
-          If they collect the parts at your counter, it's your state.
+          Pick a state only if your accountant says it should be another one.
         </span>
       </div>
       <Button type="submit" disabled={props.busy} className="h-10 w-full">

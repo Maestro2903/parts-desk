@@ -94,7 +94,7 @@ def draft(conn: Connection, order: dict, changes: list[dict], note: str = "") ->
 
 def send(conn: Connection, order: dict, staff_id, changes: list[dict], note: str) -> dict:
     # Two offers of the last piece wait for each other here, so only one of them gets it.
-    conn.execute("SELECT id FROM parts WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
+    conn.execute("SELECT id FROM parts WHERE id = ANY(%s::uuid[]) ORDER BY id FOR NO KEY UPDATE",
                  (list({x["part_id"] for x in order["lines"] if x["part_id"]}
                        | {c["part_id"] for c in changes}),))
     made = draft(conn, order, changes, note)
@@ -142,8 +142,10 @@ def settle(conn: Connection, order_id, answer: str, actor: str) -> bool:
     if not offer or order["status"] != "awaiting_approval":
         return False
     if answer == "yes" and not any(x["qty"] for x in offer["lines"]):
+        if actor == "customer":
+            return False  # they tapped "yes" on an older offer
         raise OrderError("There is nothing in this offer to say yes to.")
-    conn.execute("SELECT id FROM parts WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
+    conn.execute("SELECT id FROM parts WHERE id = ANY(%s::uuid[]) ORDER BY id FOR NO KEY UPDATE",
                  ([x["part_id"] for x in offer["lines"]],))
     before = orders.snapshot(conn, order_id)
     conn.execute("UPDATE offers SET status = %s, answered_at = now() WHERE id = %s",

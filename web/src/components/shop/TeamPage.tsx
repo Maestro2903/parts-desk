@@ -126,7 +126,11 @@ export function TeamPage() {
                       variant="ghost"
                       disabled={busy}
                       aria-label={`New password for ${person.name}`}
-                      onClick={() => void act(async () => setMade(await newPassword(person.id)))}
+                      onClick={() => {
+                        const sure = `Make a new password for ${person.name}? They are signed out at once.`;
+                        if (window.confirm(sure))
+                          void act(async () => setMade(await newPassword(person.id)));
+                      }}
                     >
                       New password
                     </Button>

@@ -128,11 +128,17 @@ def read(state: State, runtime: Run) -> State:
         failed = True
     if usage.model != "rules":
         runtime.context.record_usage(usage)
+    reasons = []
+    if usage.dropped:
+        reasons.append("Check the message. It may also ask for: " + ", ".join(usage.dropped))
+        if not extraction.items:  # better to ask about their own words than to say hello
+            extraction = extraction.model_copy(update={"items": rule_extract(text)[0].items})
     # The script on screen is certain; the model's guess is only used for Roman letters.
     language = script_language(text) or extraction.language
     runtime.context.conn.execute("UPDATE customers SET language = %s WHERE id = %s",
                                  (language, state["customer"]["id"]))
-    return {"extraction": extraction, "model_failed": failed, "language": language}
+    return {"extraction": extraction, "model_failed": failed, "language": language,
+            "reasons": reasons}
 
 
 def _checked_qty(quantity: int | None, text: str) -> int | None:
@@ -171,7 +177,9 @@ def match(state: State, runtime: Run) -> State:
             "candidates": _choices(runtime.context.conn, found)})
     order_id = orders.create_order(runtime.context.conn, state["customer"]["id"],
                                    state["message"]["id"], lines)
-    reasons = ["The model was unavailable, so check every line"] if state["model_failed"] else []
+    reasons = list(state["reasons"])
+    if state["model_failed"]:
+        reasons.append("The model was unavailable, so check every line")
     if len(state["extraction"].items) > 30:
         reasons.append("More than 30 items in one message")
     return {"order_id": order_id, "reasons": reasons}

@@ -21,6 +21,8 @@ const PAID: Partial<Record<PayState, string>> = {
 export function BillLink({ slip }: { slip: Slip }) {
   if (!slip.token) return null;
   const pay = owing(slip.pay_state);
+  // Cancelled before anyone paid or made a bill, so the page has nothing on it.
+  if (slip.status === "cancelled" && !slip.pay_state && !slip.bill_no) return null;
   return (
     <a
       href={`/bill/${slip.token}`}
@@ -44,11 +46,17 @@ export function BillLink({ slip }: { slip: Slip }) {
   );
 }
 
+/** What the parts with a price come to, with the discount and delivery. */
+export const slipTotal = (slip: Slip) => {
+  const settled = slip.lines.filter((line) => line.settled);
+  const parts = settled.reduce((sum, line) => sum + (line.line_total_paise ?? 0), 0);
+  return Math.max(0, parts - slip.discount_paise) + slip.delivery_paise;
+};
+
 /** The order as a paper bill. It turns into the yellow customer copy once confirmed. */
 export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNode }) {
   const settled = slip.lines.filter((line) => line.settled);
-  const parts = settled.reduce((sum, line) => sum + (line.line_total_paise ?? 0), 0);
-  const total = Math.max(0, parts - slip.discount_paise) + slip.delivery_paise;
+  const total = slipTotal(slip);
   const done = slip.status === "confirmed";
   const left = `${rupees(slip.paid_paise)} paid, ${rupees(slip.due_paise)} left.`;
   return (
@@ -76,7 +84,10 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
               <span className="min-w-0">
                 <span className="block leading-snug font-medium wrap-anywhere">{line.name}</span>
                 <span
-                  className={cn("text-[0.8125rem] tabular-nums", !done && "text-muted-foreground")}
+                  className={cn(
+                    "text-[0.8125rem] tabular-nums",
+                    !done && (line.short ? "font-medium text-look" : "text-muted-foreground"),
+                  )}
                 >
                   {line.settled
                     ? `${line.qty} x ${rupees(line.unit_price_paise ?? 0)}`

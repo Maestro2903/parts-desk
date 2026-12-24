@@ -15,7 +15,7 @@ def make_pool(url: str | None = None) -> ConnectionPool:
     return ConnectionPool(
         url or get_settings().database_url,
         min_size=0,
-        max_size=10,
+        max_size=16,
         max_idle=120,
         timeout=20,
         kwargs={"row_factory": dict_row},

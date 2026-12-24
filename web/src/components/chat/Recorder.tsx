@@ -66,7 +66,7 @@ export function Recorder(props: {
   }, [live, full]);
 
   return (
-    <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-[1.375rem] bg-muted p-1">
+    <div className="flex items-center gap-3 rounded-3xl bg-card p-1.5 shadow-control">
       <Button
         type="button"
         size="icon"

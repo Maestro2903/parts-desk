@@ -1,16 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import {
-  ArrowUp,
-  Camera,
-  ChevronRight,
-  Loader2,
-  Mic,
-  Package,
-  ReceiptText,
-  RotateCcw,
-} from "lucide-react";
+import { ArrowUp, Camera, Loader2, Mic, Package, ReceiptText, RotateCcw } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Bill, BillLink } from "@/components/Bill";
 import { ChatLine } from "@/components/ChatLine";
@@ -33,6 +24,8 @@ import {
 } from "@/components/ui/message-scroller";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import {
+  isChatKey,
+  OTHER_CHAT,
   ApiError,
   cancelOwnOrder,
   hasChat,
@@ -48,15 +41,30 @@ import {
 } from "@/lib/api";
 
 const EXAMPLES = [
-  { lang: "ta", name: "Tamil", text: "ஆக்டிவா பின் பிரேக் ஷூ ரெண்டு, ஹாரன் ஒன்று" },
-  { lang: "hi", name: "Hindi", text: "स्प्लेंडर का क्लच प्लेट 1 और एयर फिल्टर 2 चाहिए" },
+  { lang: "ta", text: "ஆக்டிவா பின் பிரேக் ஷூ ரெண்டு, ஹாரன் ஒன்று" },
+  { lang: "hi", text: "स्प्लेंडर का क्लच प्लेट 1 और एयर फिल्टर 2 चाहिए" },
   {
     lang: "ta-Latn",
-    name: "Tamil in English letters",
     text: "anna pulsar 150 ku brake pad rendu venum",
   },
-  { lang: "en", name: "English, with a question to answer", text: "Jupiter side mirror 2" },
+  { lang: "en", text: "Jupiter side mirror 2" },
 ];
+
+const LONGEST = 3000; // the server refuses more
+
+/** Messages, the box and the sign-in share one column, so lines stay short on a wide screen. */
+const COLUMN = "mx-auto w-full max-w-[46rem] px-3 sm:px-6";
+/** From here on, the parts list is always beside the chat. */
+const WIDE = "(min-width: 64rem)";
+
+/** A line the parts list wrote, such as "Air Filter - TVS Jupiter 110 x 2". */
+const picks = (draft: string) =>
+  new Map(
+    draft
+      .split("\n")
+      .map((line) => /^(.+) x (\d+)$/.exec(line.trim()))
+      .flatMap((found) => (found ? [[found[1], Number(found[2])] as const] : [])),
+  );
 
 type Pending = { id: string; text: string; file?: Blob; error: string | null };
 
@@ -83,6 +91,7 @@ const dayName = (iso: string) => {
 export default function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [orders, setOrders] = useState<Record<string, Slip>>({});
+  const [orderCount, setOrderCount] = useState(0);
   const [me, setMe] = useState<{ name: string; phone: string } | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -91,6 +100,7 @@ export default function Chat() {
   const [tab, setTab] = useState<Tab>("parts");
   // On a phone the panel is a sheet over the chat. On a wide screen it is always there.
   const [sheet, setSheet] = useState(false);
+  const [side, setSide] = useState<"bottom" | "right">("bottom");
   const [can, setCan] = useState({ voice: false, photos: false });
   const [recording, setRecording] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -103,24 +113,45 @@ export default function Chat() {
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = pending !== null && pending.error === null;
 
+  // What the server is sure to have, and the message on its way.
+  const saved = useRef(new Set<string>());
+  const onItsWay = useRef<string | null>(null);
+  // Bubbles already on screen, so only new ones move in.
+  const seen = useRef<Set<string> | null>(null);
+
   const merge = useCallback((found: Conversation) => {
     setSlip(found.slip);
     setOrders(found.orders);
+    setOrderCount(found.order_count);
     setMe({ name: found.name, phone: found.phone });
     signedIn.current = true;
+    seen.current ??= new Set(found.messages.map((message) => message.external_id));
     setMessages((now) => {
-      const known = new Set(now.map((message) => message.seq));
-      const all = [...now, ...found.messages.filter((message) => !known.has(message.seq))];
-      lastSeq.current = all.at(-1)?.seq ?? 0;
+      // A message seen before may have been answered since, so the newer copy wins.
+      const bySeq = new Map([...now, ...found.messages].map((message) => [message.seq, message]));
+      const all = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+      const open = all.slice(-20).find((message) => message.status === "received");
+      lastSeq.current = open ? open.seq - 1 : (all.at(-1)?.seq ?? 0);
       return all;
     });
+    for (const message of found.messages)
+      if (message.status === "done") saved.current.add(message.external_id);
+    // The answer came by another way than the request that sent it.
+    if (onItsWay.current && saved.current.has(onItsWay.current)) {
+      onItsWay.current = null;
+      setPending(null);
+    }
   }, []);
 
   const signedOut = useCallback(() => {
     lastSeq.current = 0;
     signedIn.current = false;
+    saved.current.clear();
+    seen.current = null;
+    onItsWay.current = null;
     setMessages([]);
     setOrders({});
+    setOrderCount(0);
     setMe(null);
     setSlip(null);
     setPending(null);
@@ -135,6 +166,7 @@ export default function Chat() {
       merge(await readMessages(lastSeq.current));
       setLoadError(null);
     } catch (error) {
+      if (error instanceof ApiError && error.status === OTHER_CHAT) return;
       if (error instanceof ApiError && error.status === 401) return signedOut();
       setLoadError(error instanceof ApiError ? error.message : "Your chat didn't load.");
     }
@@ -146,10 +178,21 @@ export default function Chat() {
     loadAbilities().then(setCan, () => undefined);
     const say = new URLSearchParams(location.search).get("say");
     if (say) {
-      setDraft(say.slice(0, 1000));
+      setDraft(say.slice(0, LONGEST));
       history.replaceState(null, "", "/");
     }
   }, [refresh]);
+
+  // Another tab signed in or out, and every tab shares one chat.
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (!isChatKey(event.key)) return;
+      signedOut();
+      void refresh();
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [refresh, signedOut]);
 
   // Look for the shop's messages for 15 minutes after anything new, and when they come back.
   const newest = messages.at(-1)?.seq;
@@ -168,6 +211,14 @@ export default function Chat() {
     };
   }, [waiting, newest, refresh]);
 
+  // Turning a tablet can make room for the panel, and the sheet would stay over it.
+  useEffect(() => {
+    const wide = window.matchMedia(WIDE);
+    const changed = () => wide.matches && setSheet(false);
+    wide.addEventListener("change", changed);
+    return () => wide.removeEventListener("change", changed);
+  }, []);
+
   useEffect(() => {
     setSlow(false);
     if (!sending) return;
@@ -179,14 +230,19 @@ export default function Chat() {
   const deliver = async (id: string, text: string, file?: Blob) => {
     setPending({ id, text, file, error: null });
     setProblem(null);
+    onItsWay.current = id;
+    seen.current?.add(id); // it moves in while it is being sent
     try {
       merge(
         await (file
           ? sendMedia(lastSeq.current, id, file)
           : sendMessage(lastSeq.current, id, text)),
       );
+      onItsWay.current = null;
       setPending(null);
     } catch (error) {
+      if (error instanceof ApiError && error.status === OTHER_CHAT) return;
+      if (saved.current.has(id)) return; // only the answer to this request was lost
       if (error instanceof ApiError && error.status === 401) {
         // Kept in the box, to send once they are back in.
         signedOut();
@@ -199,7 +255,16 @@ export default function Chat() {
         setProblem(error.message);
         return;
       }
+      // Refused as it is, so it goes back in the box to change.
+      if (error instanceof ApiError && error.status === 422) {
+        onItsWay.current = null;
+        setPending(null);
+        setDraft(text);
+        setProblem(error.message);
+        return;
+      }
       setPending({ id, text, file, error: error instanceof Error ? error.message : "Not sent." });
+      void refresh(); // it may have arrived all the same
     }
   };
 
@@ -210,6 +275,10 @@ export default function Chat() {
       // Kept until they sign in, then sent.
       setDraft(clean);
       document.getElementById("chat-sign-in")?.focus();
+      return;
+    }
+    if (clean.length > LONGEST) {
+      setProblem("That is too long for one message. Send it in two parts.");
       return;
     }
     setDraft("");
@@ -225,13 +294,36 @@ export default function Chat() {
     }
   };
 
-  const write = (text: string) => {
-    setDraft((now) => (now.trim() ? `${now.trim()}\n${text}` : text));
+  const picked = picks(draft);
+  const pick = (name: string, by: 1 | -1) =>
+    setDraft((now) => {
+      const lines = now.trim() ? now.trim().split("\n") : [];
+      const count = picks(now).get(name) ?? 0;
+      if (!count) return by > 0 ? [...lines, `${name} x 1`].join("\n") : now;
+      return lines
+        .flatMap((line) =>
+          line.trim() !== `${name} x ${count}`
+            ? [line]
+            : count + by > 0
+              ? [`${name} x ${count + by}`]
+              : [],
+        )
+        .join("\n");
+    });
+
+  const write = (text?: string) => {
+    if (text) setDraft((now) => (now.trim() ? `${now.trim()}\n${text}` : text));
     setSheet(false);
     requestAnimationFrame(() =>
       (signedIn.current ? input.current : document.getElementById("chat-sign-in"))?.focus(),
     );
   };
+
+  /** Back to the box after a button went away. On a phone this would only open the keyboard. */
+  const typeNext = () =>
+    requestAnimationFrame(() => {
+      if (window.matchMedia("(pointer: fine)").matches) input.current?.focus();
+    });
 
   const repeat = (order: Slip) =>
     write(order.lines.map((line) => `${line.name} x ${line.qty ?? 1}`).join("\n"));
@@ -247,14 +339,21 @@ export default function Chat() {
   const open = (next: Tab) => {
     setTab(next);
     // On a wide screen the panel is already beside the chat.
-    if (!window.matchMedia("(min-width: 64rem)").matches) setSheet(true);
+    if (window.matchMedia(WIDE).matches) return;
+    // A drawer from the side on a tablet, and from the bottom, near the thumb, on a phone.
+    setSide(window.matchMedia("(min-width: 40rem)").matches ? "right" : "bottom");
+    setSheet(true);
   };
-  const panel = (
+  const panel = (over: boolean) => (
     <ShopPanel
+      onWrite={over ? () => write() : undefined}
+      onClose={over ? () => setSheet(false) : undefined}
+      picked={picked}
       tab={tab}
       onTab={setTab}
       orders={Object.values(orders).sort((a, b) => b.order_no - a.order_no)}
-      onPart={(name) => write(`${name} x 1`)}
+      count={orderCount}
+      onPart={pick}
       onRepeat={repeat}
       onCancel={async (order) => merge(await cancelOwnOrder(lastSeq.current, order.order_no))}
       me={me}
@@ -267,83 +366,89 @@ export default function Chat() {
   );
 
   return (
-    <div className="flex h-dvh flex-col lg:p-4">
-      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden bg-card lg:rounded-2xl lg:shadow-card">
-        <header className="flex h-16 shrink-0 items-center gap-3 border-b px-3 sm:px-5">
-          <Logo className="size-9 shrink-0" />
+    <div className="flex h-dvh bg-card pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center gap-3 border-b px-3 max-[22.5rem]:gap-2 sm:px-5 short:h-13">
+          <Logo className="size-9 shrink-0 max-[22.5rem]:size-7" />
           <div className="min-w-0">
             <h1 className="truncate text-base leading-tight font-semibold">Parts Desk</h1>
-            <p className="truncate text-[0.8125rem] text-muted-foreground">Bike spare parts</p>
+            <p className="truncate text-[0.8125rem] text-muted-foreground max-[22.5rem]:hidden">
+              Bike spare parts
+            </p>
           </div>
-          <div className="ml-auto flex items-center gap-1">
-            <Button variant="ghost" onClick={() => open("parts")} className="px-2.5 lg:hidden">
+          <div className="ml-auto flex shrink-0 items-center gap-1 max-[22.5rem]:gap-0">
+            <Button
+              variant="ghost"
+              onClick={() => open("parts")}
+              className="px-2.5 max-[22.5rem]:px-1.5 lg:hidden pointer-coarse:h-11"
+            >
               <Package className="max-sm:hidden" aria-hidden="true" />
               Parts
             </Button>
-            <Button variant="ghost" onClick={() => open("orders")} className="px-2.5 lg:hidden">
+            <Button
+              variant="ghost"
+              onClick={() => open("orders")}
+              className="px-2.5 max-[22.5rem]:px-1.5 lg:hidden pointer-coarse:h-11"
+            >
               <ReceiptText className="max-sm:hidden" aria-hidden="true" />
               Orders
             </Button>
-            <ThemeButton className="text-muted-foreground" />
+            <ThemeButton className="text-muted-foreground pointer-coarse:size-11" />
           </div>
         </header>
-        <div className="flex min-h-0 flex-1">
-          <main className="flex min-w-0 flex-1 flex-col">
+        {/* The pattern sits behind bubbles. Behind the plain welcome text it would be in the way. */}
+        <main
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            messages.length || pending ? "thread" : "bg-thread",
+          )}
+        >
+          {empty ? (
+            <div className="scroll-fade-b scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
+              <div className={cn(COLUMN, "my-auto py-5 short:py-3")}>
+                <h2 className="animate-rise text-2xl leading-tight font-semibold text-balance sm:text-[1.75rem]">
+                  Which parts do you need?
+                </h2>
+                <p className="mt-2 animate-rise [animation-delay:60ms] max-w-[34rem] text-[0.9375rem] text-pretty text-muted-foreground">
+                  Say the part, the bike and how many, in Tamil, Hindi, English or a mix.{" "}
+                  {can.voice && can.photos && "You can also record it or send a photo of a list."}{" "}
+                  The shop checks every order before it's confirmed.
+                </p>
+                <ul className="mt-6 grid gap-2 sm:grid-cols-2 short:mt-3">
+                  {EXAMPLES.map((example, index) => (
+                    <li
+                      key={example.text}
+                      className="animate-rise"
+                      style={{ animationDelay: `${120 + index * 50}ms` }}
+                    >
+                      <button
+                        type="button"
+                        lang={example.lang}
+                        onClick={() => send(example.text)}
+                        className="flex h-full min-h-12 w-full items-center rounded-xl bg-card px-4 py-2.5 text-left text-[0.9375rem] leading-normal shadow-card transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {example.text}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-4 animate-rise [animation-delay:340ms] text-[0.8125rem] text-muted-foreground">
+                  This is a demo shop, so no real orders are placed.
+                </p>
+              </div>
+            </div>
+          ) : (
             <MessageScrollerProvider autoScroll>
-              <MessageScroller className="thread flex-1">
+              <MessageScroller className="flex-1">
                 <MessageScrollerViewport>
                   <MessageScrollerContent
                     role="log"
                     aria-label="Chat"
-                    className="mx-auto w-full max-w-3xl gap-0.5 px-3 py-5 sm:px-6"
+                    className={cn(COLUMN, "gap-0.5 py-5 short:py-3")}
                   >
                     {!ready && <ChatLoading className="pt-4" />}
-                    {empty && (
-                      <MessageScrollerItem className="mx-auto my-auto w-full max-w-lg py-4">
-                        <h2 className="text-2xl leading-tight font-semibold text-balance sm:text-[1.75rem]">
-                          Which parts do you need?
-                        </h2>
-                        <p className="mt-2 text-[0.9375rem] text-muted-foreground">
-                          Say the part, the bike and how many, in Tamil, Hindi, English or a mix.{" "}
-                          {can.voice &&
-                            can.photos &&
-                            "You can also record it or send a photo of a list."}{" "}
-                          The shop checks every order before it's confirmed.
-                        </p>
-                        <ul className="mt-6 overflow-hidden rounded-2xl bg-card shadow-card">
-                          {EXAMPLES.map((example) => (
-                            <li key={example.text} className="border-b last:border-0">
-                              <button
-                                type="button"
-                                onClick={() => send(example.text)}
-                                className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
-                              >
-                                <span className="min-w-0">
-                                  <span
-                                    lang={example.lang}
-                                    className="block text-[0.9688rem] leading-normal font-medium"
-                                  >
-                                    {example.text}
-                                  </span>
-                                  <span className="text-[0.8125rem] text-muted-foreground">
-                                    {example.name}
-                                  </span>
-                                </span>
-                                <ChevronRight
-                                  className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                        <p className="mt-4 text-[0.8125rem] text-muted-foreground">
-                          This is a demo shop, so no real orders are placed.
-                        </p>
-                      </MessageScrollerItem>
-                    )}
-
                     {messages.map((message, index) => {
+                      if (message.external_id === pending?.id) return null; // shown below
                       const mine = message.direction === "in";
                       const before = messages[index - 1];
                       const day = dayName(message.created_at);
@@ -369,7 +474,7 @@ export default function Chat() {
                           )}
                           <MessageScrollerItem
                             messageId={String(message.seq)}
-                            className={cn("animate-rise", first && !newDay && "mt-3.5")}
+                            className={cn(first && !newDay && "mt-3.5")}
                           >
                             <ChatLine
                               text={text}
@@ -387,9 +492,16 @@ export default function Chat() {
                               last={messages[index + 1]?.direction !== message.direction}
                               time={message.created_at}
                               read={message.status === "done"}
+                              fresh={!seen.current?.has(message.external_id)}
                             />
                             {bill && (
-                              <div className="mt-2">
+                              <div
+                                className={cn(
+                                  "mt-2",
+                                  !seen.current?.has(message.external_id) &&
+                                    "animate-rise [animation-delay:120ms]",
+                                )}
+                              >
                                 <Bill slip={order}>
                                   <BillLink slip={order} />
                                   {order.status === "confirmed" && (
@@ -409,7 +521,11 @@ export default function Chat() {
                               <Options
                                 options={message.options}
                                 chosen={pending?.text ?? null}
-                                onPick={send}
+                                failed={Boolean(pending?.error)}
+                                onPick={(option) => {
+                                  send(option);
+                                  typeNext();
+                                }}
                               />
                             )}
                           </MessageScrollerItem>
@@ -418,11 +534,8 @@ export default function Chat() {
                     })}
 
                     {pending && (
-                      <MessageScrollerItem
-                        messageId={pending.id}
-                        className="mt-3.5 animate-rise first:mt-auto"
-                      >
-                        <ChatLine text={pending.text} mine read={false} />
+                      <MessageScrollerItem messageId={pending.id} className="mt-3.5 first:mt-auto">
+                        <ChatLine text={pending.text} mine read={false} fresh />
                         {pending.error ? (
                           <div
                             role="alert"
@@ -438,7 +551,10 @@ export default function Chat() {
                             </Button>
                           </div>
                         ) : (
-                          <div role="status" className="mt-3.5 flex">
+                          <div
+                            role="status"
+                            className="mt-3.5 flex origin-bottom-left animate-bubble [animation-delay:180ms]"
+                          >
                             <span className="flex min-h-10 items-center gap-1.5 rounded-[1.125rem] rounded-bl-md bg-card px-4 text-[0.9375rem] shadow-[0_0_0_1px_var(--edge)]">
                               {slow ? (
                                 "The server was asleep. This can take up to a minute."
@@ -464,11 +580,18 @@ export default function Chat() {
                 <MessageScrollerButton />
               </MessageScroller>
             </MessageScrollerProvider>
+          )}
 
+          <div
+            className={cn(
+              COLUMN,
+              "shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-[max(1rem,env(safe-area-inset-bottom))] short:pb-[max(0.5rem,env(safe-area-inset-bottom))]",
+            )}
+          >
             {loadError && (
               <div
                 role="alert"
-                className="flex items-center justify-between gap-3 border-t px-4 py-2"
+                className="mb-2 flex items-center justify-between gap-3 rounded-xl bg-card py-2 pr-2 pl-4 shadow-card"
               >
                 <p className="text-destructive">{loadError}</p>
                 <Button size="sm" variant="outline" onClick={() => void refresh()}>
@@ -484,47 +607,49 @@ export default function Chat() {
                 onDone={async () => {
                   merge(await readMessages(lastSeq.current));
                   if (draft.trim()) send(draft);
+                  typeNext();
                 }}
               />
             )}
             <form
               hidden={!me}
-              className="shrink-0 border-t p-2.5 [&[hidden]]:hidden pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3"
+              className="animate-rise [&[hidden]]:hidden"
               onSubmit={(event) => {
                 event.preventDefault();
                 send(draft);
               }}
             >
               {problem && (
-                <p
-                  role="alert"
-                  className="mx-auto mb-2 max-w-3xl px-2 text-[0.8125rem] text-destructive"
-                >
+                <p role="alert" className="mb-2 px-4 text-[0.8125rem] text-destructive">
                   {problem}
                 </p>
               )}
               {recording && (
                 <Recorder
-                  onCancel={() => setRecording(false)}
+                  onCancel={() => {
+                    setRecording(false);
+                    typeNext();
+                  }}
                   onError={(message) => {
                     setRecording(false);
                     setProblem(message);
                   }}
                   onDone={(file) => {
                     setRecording(false);
+                    typeNext();
                     void deliver(crypto.randomUUID(), "Voice note", file);
                   }}
                 />
               )}
               <div
                 hidden={recording}
-                className="mx-auto flex max-w-3xl items-end gap-1.5 rounded-[1.375rem] bg-muted p-1 pl-4 transition-shadow focus-within:bg-card focus-within:shadow-[0_0_0_1.5px_var(--ring)] [&[hidden]]:hidden"
+                className="flex items-end gap-1 rounded-3xl bg-card p-1.5 pl-4 shadow-control transition-shadow focus-within:shadow-[0_0_0_1.5px_var(--ring)] [&[hidden]]:hidden"
               >
                 <textarea
                   ref={input}
                   value={draft}
                   rows={1}
-                  maxLength={1000}
+                  maxLength={LONGEST}
                   aria-label="Message"
                   placeholder="Type a message"
                   onChange={(event) => setDraft(event.target.value)}
@@ -536,7 +661,7 @@ export default function Chat() {
                       send(draft);
                     }
                   }}
-                  className="field-sizing-content max-h-36 min-h-9 flex-1 resize-none bg-transparent py-1.5 text-base leading-6 outline-none placeholder:text-muted-foreground"
+                  className="field-sizing-content max-h-[min(12rem,30dvh)] min-h-9 flex-1 resize-none bg-transparent py-1.5 text-base pointer-coarse:min-h-11 pointer-coarse:py-2.5 leading-6 outline-none placeholder:text-muted-foreground"
                 />
                 {can.photos && !draft.trim() && (
                   <>
@@ -556,7 +681,7 @@ export default function Chat() {
                       variant="ghost"
                       aria-label="Send a photo"
                       disabled={pending !== null}
-                      className="rounded-full"
+                      className="rounded-full pointer-coarse:size-11"
                       onClick={() => photoInput.current?.click()}
                     >
                       <Camera className="size-4.5" aria-hidden="true" />
@@ -569,14 +694,14 @@ export default function Chat() {
                     size="icon"
                     aria-label="Record a voice note"
                     disabled={pending !== null}
-                    className="rounded-full disabled:opacity-30"
+                    className="rounded-full disabled:opacity-30 pointer-coarse:size-11"
                     onClick={() => {
                       setProblem(null);
                       if (navigator.mediaDevices && "MediaRecorder" in window) setRecording(true);
                       else setProblem("This browser can't record. Type your message instead.");
                     }}
                   >
-                    <Mic className="size-4.5" aria-hidden="true" />
+                    <Mic className="size-4.5 animate-count" aria-hidden="true" />
                   </Button>
                 ) : (
                   <Button
@@ -584,30 +709,36 @@ export default function Chat() {
                     size="icon"
                     aria-label="Send"
                     disabled={!draft.trim() || pending !== null}
-                    className="rounded-full disabled:opacity-30"
+                    className="rounded-full disabled:opacity-30 pointer-coarse:size-11"
                   >
-                    <ArrowUp className="size-4.5" aria-hidden="true" />
+                    <ArrowUp className="size-4.5 animate-count" aria-hidden="true" />
                   </Button>
                 )}
               </div>
             </form>
-          </main>
-
-          <aside
-            aria-label="Parts and orders"
-            className="hidden min-h-0 w-[21rem] shrink-0 flex-col border-l lg:flex xl:w-[23rem]"
-          >
-            {panel}
-          </aside>
-        </div>
+          </div>
+        </main>
       </div>
+      <aside
+        aria-label="Parts and orders"
+        className="hidden min-h-0 w-[clamp(20rem,30vw,27rem)] shrink-0 flex-col border-l lg:flex"
+      >
+        {panel(false)}
+      </aside>
       <Sheet open={sheet} onOpenChange={setSheet}>
-        <SheetContent side="bottom" className="h-[88dvh] gap-0 rounded-t-2xl pt-10 lg:hidden">
+        <SheetContent
+          side={side}
+          showCloseButton={false}
+          className={cn(
+            "gap-0 bg-card ease-drawer data-[state=closed]:duration-300 lg:hidden",
+            side === "bottom" ? "h-[88dvh] rounded-t-2xl" : "w-96 sm:max-w-[85vw]",
+          )}
+        >
           <SheetTitle className="sr-only">Parts and orders</SheetTitle>
           <SheetDescription className="sr-only">
             Pick a part to add it to your message, or see your orders.
           </SheetDescription>
-          {panel}
+          {panel(true)}
         </SheetContent>
       </Sheet>
     </div>
@@ -618,10 +749,11 @@ export default function Chat() {
 function Options(props: {
   options: string[];
   chosen: string | null;
+  failed: boolean;
   onPick: (option: string) => void;
 }) {
   return (
-    <ul className="mt-2 w-full max-w-sm overflow-hidden rounded-2xl bg-card shadow-card">
+    <ul className="mt-2 w-full max-w-sm animate-rise overflow-hidden rounded-2xl bg-card shadow-card [animation-delay:120ms]">
       {props.options.map((option) => (
         <li key={option} className="border-b last:border-0">
           <button
@@ -631,7 +763,7 @@ function Options(props: {
             className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[0.9375rem] font-medium transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
           >
             {option}
-            {props.chosen === option ? (
+            {props.chosen === option && !props.failed ? (
               <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
             ) : (
               <span
@@ -649,7 +781,7 @@ function Options(props: {
 function SoFar({ slip }: { slip: Slip }) {
   const done = slip.lines.filter((line) => line.settled).length;
   return (
-    <div className="flex shrink-0 items-center gap-3 border-t px-4 py-2 text-[0.8125rem]">
+    <div className="mb-2 flex animate-rise items-center gap-3 rounded-xl bg-card px-4 py-2 text-[0.8125rem] shadow-card">
       <p className="shrink-0 font-medium tabular-nums">Order {slip.order_no}</p>
       <p className="min-w-0 truncate text-muted-foreground">
         {done} of {slip.lines.length} {slip.lines.length === 1 ? "part" : "parts"} ready. Answer

@@ -137,7 +137,7 @@ def get_order(conn: Connection, order_id) -> dict | None:
                c.note AS customer_note,
                o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.ready_at,
                o.handed_over_at,
-               o.news, c.bill_to, o.send_to, c.send_to AS usual_send_to,
+               o.news, o.says_paid, c.bill_to, o.send_to, c.send_to AS usual_send_to,
                o.to_send OR o.delivery_paise > 0 AS to_send,
                (SELECT question FROM clarifications q WHERE q.order_id = o.id
                 AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question,
@@ -153,11 +153,16 @@ def get_order(conn: Connection, order_id) -> dict | None:
         return None
     notes = [r for r in order["person_reasons"] if not r.startswith(LINE_REASONS)]
     lines = get_lines(conn, order_id)
+    # The other reasons about a line show on the line itself.
+    notes += [r for r in line_reasons(lines) if r.startswith("Large quantity:")]
     # Stock may have come since the reasons were written.
     look = order["needs_person"] and bool(notes or line_reasons(lines))
     whole = {**order, "notes": notes, "needs_person": look, "lines": lines,
              **money(conn, order)}
-    return {**whole, **transport(conn, whole)}
+    from .billing import missing  # local import: billing needs this module
+    unbilled = whole["status"] == "confirmed" and whole["payable"] and not whole["bill_no"]
+    return {**whole, **transport(conn, whole),
+            "bill_missing": missing(conn, whole) if unbilled else None}
 
 
 def transport(conn: Connection, order: dict) -> dict:
@@ -181,14 +186,20 @@ def transport(conn: Connection, order: dict) -> dict:
         SELECT l.line_total_paise AS paise, p.name, coalesce(p.gst_rate, %s) = 0 AS exempt
         FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = %s""",
         (shop["gst_rate"], order["id"])).fetchall()
-    # Goods without GST don't count towards the limit.
-    exempt = sum(x["paise"] or 0 for x in lines if x["exempt"]) * (shop["tax_mode"] == "regular")
+    # Goods without GST don't count towards the limit, after their share of the discount.
+    exempt = 0
+    if shop["tax_mode"] == "regular" and any(x["exempt"] for x in lines):
+        from .billing import spread  # local import: billing needs this module
+        prices = [x["paise"] for x in lines]
+        off = spread(order["discount_paise"], prices)
+        exempt = sum(p - o for x, p, o in zip(lines, prices, off, strict=True) if x["exempt"])
     to = order["send_to"] or {}
     warnings = []
     billed = conn.execute("SELECT data -> 'to' ->> 'state_code' AS state, data ->> 'tax_mode' "
                           "AS mode, data -> 'to' ->> 'gstin' AS gstin FROM bills "
                           "WHERE order_id = %s AND kind = 'bill'", (order["id"],)).fetchone()
-    if (billed and to and billed["mode"] == "regular" and not billed["gstin"]
+    counter = order["handed_over_at"] and not parcel  # they collected it, so it never travelled
+    if (billed and to and not counter and billed["mode"] == "regular" and not billed["gstin"]
             and billed["state"] != to["state"]):
         warnings.append("The bill was made for another state than this address, so it shows the "
                         "wrong kind of GST. Ask your accountant how to correct it.")
@@ -320,7 +331,7 @@ def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
     # Lock parts in a fixed order so two approvals can never block each other.
     conn.execute("""
         SELECT id FROM parts WHERE id IN (SELECT part_id FROM order_lines WHERE order_id = %s)
-        ORDER BY id FOR UPDATE""", (order_id,))
+        ORDER BY id FOR NO KEY UPDATE""", (order_id,))
     lines = get_lines(conn, order_id)
     if not lines or any(not x["part_id"] or not x["qty"] for x in lines):
         raise OrderError("Choose a part and a quantity for every line first.")
@@ -353,7 +364,7 @@ def cancel(conn: Connection, order_id, staff_id, version: int, reason: str) -> d
 def undo(conn: Connection, order_id, staff_id, actor: str, reason: str) -> dict:
     conn.execute("""
         SELECT id FROM parts WHERE id IN (SELECT part_id FROM order_lines WHERE order_id = %s)
-        ORDER BY id FOR UPDATE""", (order_id,))
+        ORDER BY id FOR NO KEY UPDATE""", (order_id,))
     before = snapshot(conn, order_id)
     _move_stock(conn, order_id, staff_id, 1, "cancelled")
     conn.execute("""
@@ -384,7 +395,8 @@ def withdraw(conn: Connection, order_id, customer_id) -> dict:
         raise OrderError("Order not found.")
     if order["status"] == "confirmed":
         now = get_order(conn, order_id)
-        if now["pay_state"] != "unpaid" or now["bill_no"] or now["handed_over_at"]:
+        if (now["pay_state"] != "unpaid" or now["says_paid"] or now["bill_no"]
+                or now["handed_over_at"]):
             if order["news"] != "cancel_asked":
                 log_event(conn, order_id, "customer", "cancel_asked")
             conn.execute("UPDATE orders SET news = 'cancel_asked', updated_at = now() "

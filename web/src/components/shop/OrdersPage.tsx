@@ -121,6 +121,8 @@ function OrdersDesk() {
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [busy, setBusy] = useState(false);
+  // A quantity in a box that isn't saved yet. Nothing can be approved until it is.
+  const [typing, setTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [declining, setDeclining] = useState(false);
   // On phones the queue, the order and the chat are separate screens.
@@ -302,7 +304,8 @@ function OrdersDesk() {
         await saveLines(order, lines).catch(() => null);
       }
       if (code) await reload();
-      setError(says(problem));
+      if (wanted.current === order.id) setError(says(problem));
+      else toast.error(`Order ${order.order_no}: ${says(problem)}`);
     } finally {
       working.current = false;
       setBusy(false);
@@ -319,7 +322,9 @@ function OrdersDesk() {
   const filters = FILTERS[tab];
   const at = orders.findIndex((order) => order.id === selected);
   const next = orders.find((order) => order.id !== selected);
-  const approve = () => void act(approveOrder);
+  const approve = () => {
+    if (!typing) void act(approveOrder);
+  };
   const sent = async () => {
     if (!opened) return;
     const id = opened.order.id;
@@ -490,7 +495,7 @@ function OrdersDesk() {
                       order.payable && (
                         <span className="col-span-2 flex flex-wrap gap-x-3 pt-0.5 text-[0.8125rem] text-muted-foreground">
                           <PayStatus
-                            state={order.part_paid ? "part" : order.unpaid ? "unpaid" : "paid"}
+                            state={!order.unpaid ? "paid" : order.part_paid ? "part" : "unpaid"}
                             plain
                           />
                           {order.delivered
@@ -573,6 +578,8 @@ function OrdersDesk() {
                 onExtras={(discount, delivery) =>
                   void act((order) => saveExtras(order, discount, delivery))
                 }
+                typing={typing}
+                setTyping={setTyping}
                 onApprove={approve}
                 onDecline={(reason) => void act((order) => declineOrder(order, reason))}
                 onCancel={(reason) => void act((order) => cancelOrder(order, reason))}

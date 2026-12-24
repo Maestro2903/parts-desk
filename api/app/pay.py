@@ -112,7 +112,7 @@ class Razorpay:
         if not self.webhook_secret:
             return False
         wanted = hmac.new(self.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(wanted, signature)
+        return hmac.compare_digest(wanted.encode(), signature.encode())
 
     def read(self, body: bytes) -> Event | None:
         """What a webhook means, or None if it isn't about anything here."""

@@ -146,7 +146,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     loadShopParts().then(setEveryPart, () => setPartsFailed(true));
   }, []);
 
-  const reloadMe = useCallback(() => void loadMe().then(setMe, () => {}), []);
+  // Without this the menu stays empty, so it keeps trying: at once, then less and less often.
+  const reloadMe = useCallback(() => {
+    const attempt = (wait: number) =>
+      void loadMe().then(setMe, () => setTimeout(() => attempt(Math.min(wait * 2, 30_000)), wait));
+    attempt(1_000);
+  }, []);
 
   useEffect(() => {
     reloadParts();
