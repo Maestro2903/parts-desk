@@ -84,7 +84,7 @@ function Body(props: {
   reload: () => void;
 }) {
   const { part, fits, names, sold_30d, orders, changes } = props.detail;
-  const { signedIn, setPart } = useApp();
+  const { setPart } = useApp();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -111,31 +111,20 @@ function Body(props: {
         {!part.active && (
           <p className="border-b bg-muted px-5 py-3">Archived. Customers can't see or order it.</p>
         )}
-        {signedIn ? (
-          <div className="border-b p-5">
-            <PhotoField
-              src={part.image && photoUrl(part, false)}
-              alt={`Photo of ${part.name}`}
-              busy={busy}
-              onRemove={() => void run(async () => saved(await removePhoto(part.id)))}
-              onPick={(file) =>
-                void run(async () => {
-                  saved(await savePhoto(part.id, await shrink(file)));
-                  toast.success("Photo saved");
-                })
-              }
-            />
-          </div>
-        ) : (
-          part.image && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={photoUrl(part, false)}
-              alt={`Photo of ${part.name}`}
-              className="h-52 w-full border-b bg-muted object-contain"
-            />
-          )
-        )}
+        <div className="border-b p-5">
+          <PhotoField
+            src={part.image && photoUrl(part, false)}
+            alt={`Photo of ${part.name}`}
+            busy={busy}
+            onRemove={() => void run(async () => saved(await removePhoto(part.id)))}
+            onPick={(file) =>
+              void run(async () => {
+                saved(await savePhoto(part.id, await shrink(file)));
+                toast.success("Photo saved");
+              })
+            }
+          />
+        </div>
         <dl className="grid grid-cols-3 divide-x border-b">
           {[
             [
@@ -156,35 +145,31 @@ function Body(props: {
           ))}
         </dl>
 
-        {signedIn && (
-          <Section title="Change the stock">
-            <StockMove part={part} onSaved={saved} />
-          </Section>
-        )}
+        <Section title="Change the stock">
+          <StockMove part={part} onSaved={saved} />
+        </Section>
 
-        {signedIn && (
-          <Section title="Details">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 tabular-nums">
-              {[
-                ["Shelf", part.location || "Not set"],
-                [
-                  "Cost",
-                  part.cost_paise == null || margin === null
-                    ? "Not set"
-                    : `${rupees(part.cost_paise)}, so ${rupees(Math.abs(margin))} ${margin < 0 ? "lost" : "earned"} on each`,
-                ],
-                ["Low at", `${part.min_stock} or fewer`],
-                ["Sold by the", part.unit],
-                ...(part.notes ? [["Notes", part.notes]] : []),
-              ].map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="wrap-anywhere whitespace-pre-line">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </Section>
-        )}
+        <Section title="Details">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 tabular-nums">
+            {[
+              ["Shelf", part.location || "Not set"],
+              [
+                "Cost",
+                part.cost_paise == null || margin === null
+                  ? "Not set"
+                  : `${rupees(part.cost_paise)}, so ${rupees(Math.abs(margin))} ${margin < 0 ? "lost" : "earned"} on each`,
+              ],
+              ["Low at", `${part.min_stock} or fewer`],
+              ["Sold by the", part.unit],
+              ...(part.notes ? [["Notes", part.notes]] : []),
+            ].map(([label, value]) => (
+              <div key={label} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="wrap-anywhere whitespace-pre-line">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Section>
 
         <Section title="Names customers use">
           <p className="text-[0.8125rem] text-muted-foreground">
@@ -197,7 +182,7 @@ function Body(props: {
                 className="flex h-7 items-center gap-1 rounded-md bg-muted px-2.5 text-[0.8125rem]"
               >
                 <span lang={item.language}>{item.alias}</span>
-                {signedIn && names.length > 1 && (
+                {names.length > 1 && (
                   <button
                     type="button"
                     disabled={busy}
@@ -213,38 +198,36 @@ function Body(props: {
               </li>
             ))}
           </ul>
-          {signedIn && (
-            <form
-              className="mt-3 flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void run(async () => {
-                  props.setDetail(await addPartName(part.id, name));
-                  setName("");
-                });
-              }}
+          <form
+            className="mt-3 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => {
+                props.setDetail(await addPartName(part.id, name));
+                setName("");
+              });
+            }}
+          >
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              minLength={2}
+              maxLength={60}
+              required
+              aria-label="Another name customers use"
+              placeholder="Add another name"
+              className={field}
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={busy || name.trim().length < 2}
+              className="h-10"
             >
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                minLength={2}
-                maxLength={60}
-                required
-                aria-label="Another name customers use"
-                placeholder="Add another name"
-                className={field}
-              />
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={busy || name.trim().length < 2}
-                className="h-10"
-              >
-                <Plus aria-hidden="true" />
-                Add
-              </Button>
-            </form>
-          )}
+              <Plus aria-hidden="true" />
+              Add
+            </Button>
+          </form>
         </Section>
 
         <Section title="Fits">
@@ -253,9 +236,7 @@ function Body(props: {
 
         <Section title="Latest orders">
           {orders.length === 0 ? (
-            <p className="text-muted-foreground">
-              {signedIn ? "Nobody has ordered this yet." : "You haven't ordered this yet."}
-            </p>
+            <p className="text-muted-foreground">Nobody has ordered this yet.</p>
           ) : (
             <ul className="-mx-2">
               {orders.map((order) => (
@@ -279,69 +260,65 @@ function Body(props: {
           )}
         </Section>
 
-        {signedIn && (
-          <Section title="History">
-            {changes.length === 0 ? (
-              <p className="text-muted-foreground">Nothing has changed yet.</p>
-            ) : (
-              <ul className="space-y-3">
-                {changes.map((item) => (
-                  <li key={item.id} className="flex items-baseline justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="font-medium wrap-anywhere">
-                        {item.order_id ? (
-                          <Link
-                            href={`/shop?order=${item.order_id}`}
-                            className="rounded outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            {told(item)}
-                          </Link>
-                        ) : (
-                          told(item)
-                        )}
-                      </p>
-                      <p className="text-[0.8125rem] text-muted-foreground">
-                        {item.actor}, {when(item.created_at)}
-                        {item.field === "stock_qty" && item.note && `. ${item.note}`}
-                      </p>
-                    </div>
-                    {item.field === "stock_qty" && (
-                      <p className="shrink-0 text-right whitespace-nowrap tabular-nums">
-                        <span className="font-medium">
-                          {signed((item.new_value ?? 0) - (item.old_value ?? 0))}
-                        </span>
-                        <span className="ml-2 text-muted-foreground">{item.new_value} left</span>
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
-        )}
+        <Section title="History">
+          {changes.length === 0 ? (
+            <p className="text-muted-foreground">Nothing has changed yet.</p>
+          ) : (
+            <ul className="space-y-3">
+              {changes.map((item) => (
+                <li key={item.id} className="flex items-baseline justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="font-medium wrap-anywhere">
+                      {item.order_id ? (
+                        <Link
+                          href={`/shop?order=${item.order_id}`}
+                          className="rounded outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {told(item)}
+                        </Link>
+                      ) : (
+                        told(item)
+                      )}
+                    </p>
+                    <p className="text-[0.8125rem] text-muted-foreground">
+                      {item.actor}, {when(item.created_at)}
+                      {item.field === "stock_qty" && item.note && `. ${item.note}`}
+                    </p>
+                  </div>
+                  {item.field === "stock_qty" && (
+                    <p className="shrink-0 text-right whitespace-nowrap tabular-nums">
+                      <span className="font-medium">
+                        {signed((item.new_value ?? 0) - (item.old_value ?? 0))}
+                      </span>
+                      <span className="ml-2 text-muted-foreground">{item.new_value} left</span>
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
       </div>
-      {signedIn && (
-        <div className="flex shrink-0 justify-between gap-2 border-t px-5 py-3">
-          <Button
-            variant="ghost"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                saved(await updatePart(part.id, { active: !part.active }));
-                toast.success(part.active ? `${part.name} archived` : `${part.name} is back`);
-              })
-            }
-            className="-ml-3 text-muted-foreground"
-          >
-            {part.active ? <Archive aria-hidden="true" /> : <ArchiveRestore aria-hidden="true" />}
-            {part.active ? "Archive" : "Put back in the shop"}
-          </Button>
-          <Button onClick={() => setEditing(true)}>
-            <Pencil aria-hidden="true" />
-            Edit part
-          </Button>
-        </div>
-      )}
+      <div className="flex shrink-0 justify-between gap-2 border-t px-5 py-3">
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              saved(await updatePart(part.id, { active: !part.active }));
+              toast.success(part.active ? `${part.name} archived` : `${part.name} is back`);
+            })
+          }
+          className="-ml-3 text-muted-foreground"
+        >
+          {part.active ? <Archive aria-hidden="true" /> : <ArchiveRestore aria-hidden="true" />}
+          {part.active ? "Archive" : "Put back in the shop"}
+        </Button>
+        <Button onClick={() => setEditing(true)}>
+          <Pencil aria-hidden="true" />
+          Edit part
+        </Button>
+      </div>
       <PartForm
         open={editing}
         editing={props.detail}

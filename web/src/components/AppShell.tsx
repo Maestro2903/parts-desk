@@ -3,8 +3,8 @@
 import { cn } from "cn";
 import {
   ChartNoAxesColumn,
+  ExternalLink,
   Inbox,
-  LogIn,
   LogOut,
   MessageCircle,
   Package,
@@ -23,33 +23,27 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
 import { CommandMenu } from "@/components/shop/CommandMenu";
-import { SignIn } from "@/components/shop/SignIn";
 import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ApiError, loadQueue, loadShopParts, signOut, whoAmI, type Part } from "@/lib/api";
+import { loadQueue, loadShopParts, signOut, type Part } from "@/lib/api";
+import { CHAT_URL } from "@/lib/site";
 
-/** "shop": signed-in staff. "own": a visitor with their own orders. "none": no chat yet. */
-type Scope = "own" | "shop" | "none";
 type App = {
-  /** Null until the server has said who this is. */
-  scope: Scope | null;
-  signedIn: boolean;
-  failed: string | null;
-  retry: () => Promise<void>;
   /** Parts that can be ordered. */
   parts: Part[] | null;
-  /** The same, plus archived parts for staff. */
+  /** The same, plus archived parts. */
   everyPart: Part[] | null;
   partsFailed: boolean;
   reloadParts: () => void;
   setPart: (part: Part) => void;
   waiting: number;
   setWaiting: (count: number) => void;
-  account: () => void;
+  leave: () => void;
   openMenu: () => void;
 };
 const AppContext = createContext<App | null>(null);
@@ -71,7 +65,8 @@ export const toggleSidebar = () => {
   }
 };
 
-type NavItem = { href: string; label: string; icon: LucideIcon; staff?: boolean };
+/** On a phone, `extra` pages are in the "More" menu instead of the bar. */
+type NavItem = { href: string; label: string; icon: LucideIcon; extra?: boolean };
 const NAV: { heading: string; items: NavItem[] }[] = [
   {
     heading: "Shop",
@@ -79,82 +74,43 @@ const NAV: { heading: string; items: NavItem[] }[] = [
       { href: "/shop", label: "Orders", icon: Inbox },
       { href: "/shop/overview", label: "Overview", icon: ChartNoAxesColumn },
       { href: "/shop/stock", label: "Stock", icon: Package },
-      { href: "/shop/customers", label: "Customers", icon: Users, staff: true },
+      { href: "/shop/customers", label: "Customers", icon: Users },
     ],
   },
-  { heading: "Customer", items: [{ href: "/chat", label: "Chat", icon: MessageCircle }] },
+  {
+    heading: "Setup",
+    items: [{ href: "/shop/whatsapp", label: "WhatsApp", icon: MessageCircle, extra: true }],
+  },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
-  const inShop = path.startsWith("/shop");
-  const [scope, setScope] = useState<Scope | null>(null);
-  // Goes up on sign in and out, so each page starts fresh with what that person may see.
-  const [session, setSession] = useState(0);
-  const [failed, setFailed] = useState<string | null>(null);
   const [everyPart, setEveryPart] = useState<Part[] | null>(null);
   const parts = useMemo(() => everyPart && everyPart.filter((part) => part.active), [everyPart]);
   const [partsFailed, setPartsFailed] = useState(false);
   const [waiting, setWaiting] = useState(0);
-  const [signingIn, setSigningIn] = useState(false);
   const [menu, setMenu] = useState(false);
-
-  // Only the newest check counts. A slow older one must not undo a sign-in made meanwhile.
-  const checks = useRef(0);
-  const check = useCallback(async () => {
-    const turn = ++checks.current;
-    setFailed(null);
-    let found: Scope;
-    try {
-      found = (await whoAmI()).scope;
-    } catch (problem) {
-      if (!(problem instanceof ApiError) || problem.status !== 401) {
-        if (turn !== checks.current) return;
-        setFailed(problem instanceof Error ? problem.message : "The shop didn't load.");
-        return;
-      }
-      // A refused staff cookie is cleared by our /api route, so the second try is as a visitor.
-      found = (await whoAmI().catch(() => null))?.scope ?? "none";
-    }
-    if (turn !== checks.current) return;
-    setScope(found);
-    if (found === "none") setWaiting(0);
-    else {
-      loadQueue("awaiting_approval", "", 1, 1).then(
-        (queue) => setWaiting(queue.counts.awaiting_approval ?? 0),
-        () => {},
-      );
-    }
-  }, []);
 
   const reloadParts = useCallback(() => {
     setPartsFailed(false);
     loadShopParts().then(setEveryPart, () => setPartsFailed(true));
   }, []);
 
-  // Chatting can create or change the visitor's orders, so look again on the way in and out.
-  // Someone with no orders may have just sent one, so show loading rather than the old answer.
   useEffect(() => {
-    setScope((now) => (now === "none" ? null : now));
-    void check();
-  }, [check, inShop]);
-  // What a part shows depends on who is asking, so wait to know, and ask again after signing in.
-  const known = scope !== null || failed !== null;
-  const staff = scope === "shop";
-  useEffect(() => {
-    if (known) reloadParts();
-  }, [known, staff, reloadParts]);
+    reloadParts();
+    loadQueue("awaiting_approval", "", 1, 1).then(
+      (queue) => setWaiting(queue.counts.awaiting_approval ?? 0),
+      () => {},
+    );
+  }, [reloadParts]);
 
-  const restart = useCallback(async () => {
-    await check();
-    setSession((now) => now + 1);
-  }, [check]);
-
-  const account = useCallback(() => {
-    if (scope === "shop") void signOut().then(restart);
-    else setSigningIn(true);
-  }, [scope, restart]);
+  const leave = useCallback(() => {
+    void signOut().then(
+      () => window.location.assign("/login"),
+      () => toast.error("Couldn't sign out. Check your connection and try again."),
+    );
+  }, []);
 
   const onKey = useRef<(event: KeyboardEvent) => void>(() => {});
   onKey.current = (event) => {
@@ -173,10 +129,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const app = useMemo<App>(
     () => ({
-      scope,
-      signedIn: scope === "shop",
-      failed,
-      retry: check,
       parts,
       everyPart,
       partsFailed,
@@ -185,10 +137,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setEveryPart((now) => now && now.map((old) => (old.id === part.id ? part : old))),
       waiting,
       setWaiting,
-      account,
+      leave,
       openMenu: () => setMenu(true),
     }),
-    [scope, failed, check, parts, everyPart, partsFailed, reloadParts, waiting, account],
+    [parts, everyPart, partsFailed, reloadParts, waiting, leave],
   );
 
   return (
@@ -199,7 +151,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="hidden w-56 shrink-0 flex-col overflow-hidden p-3 transition-[width] duration-200 ease-out lg:flex mini:w-[3.75rem]"
         >
           <Link
-            href="/"
+            href="/shop"
             className="flex h-10 shrink-0 items-center gap-2.5 rounded-lg px-1 text-[0.9375rem] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Logo className="size-7 shrink-0" />
@@ -224,57 +176,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {group.heading}
                 </h2>
                 <div className="space-y-0.5">
-                  {group.items
-                    .filter((item) => staff || !item.staff)
-                    .map((item) => (
-                      <Hint key={item.href} label={item.label}>
-                        <Link
-                          href={item.href}
-                          aria-current={path === item.href ? "page" : undefined}
-                          className={cn(
-                            "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                            path === item.href && "bg-card text-foreground shadow-card",
-                          )}
-                        >
-                          <item.icon className="size-4 shrink-0" aria-hidden="true" />
-                          <span className="mini:sr-only">{item.label}</span>
-                          {item.href === "/shop" && waiting > 0 && (
-                            <>
-                              <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
-                                {waiting}
-                                <span className="sr-only"> waiting</span>
-                              </span>
-                              <span
-                                className="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#3b82f6] ring-2 ring-canvas mini:block"
-                                aria-hidden="true"
-                              />
-                            </>
-                          )}
-                        </Link>
-                      </Hint>
-                    ))}
+                  {group.items.map((item) => (
+                    <Hint key={item.href} label={item.label}>
+                      <Link
+                        href={item.href}
+                        aria-current={path === item.href ? "page" : undefined}
+                        className={cn(
+                          "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                          path === item.href && "bg-card text-foreground shadow-card",
+                        )}
+                      >
+                        <item.icon className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="mini:sr-only">{item.label}</span>
+                        {item.href === "/shop" && waiting > 0 && (
+                          <>
+                            <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
+                              {waiting}
+                              <span className="sr-only"> waiting</span>
+                            </span>
+                            <span
+                              className="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#3b82f6] ring-2 ring-canvas mini:block"
+                              aria-hidden="true"
+                            />
+                          </>
+                        )}
+                      </Link>
+                    </Hint>
+                  ))}
                 </div>
               </div>
             ))}
           </nav>
           <div className="mt-auto">
-            {scope !== null && scope !== "shop" && (
-              <p className="mb-3 w-50 px-2.5 text-[0.8125rem] leading-relaxed text-muted-foreground mini:hidden">
-                Try both sides: order in the chat, then approve it as the shop.
-              </p>
-            )}
+            <Hint label="Open the customer chat">
+              <a
+                href={CHAT_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="mb-0.5 flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
+                <span className="mini:sr-only">Customer chat</span>
+              </a>
+            </Hint>
             <div className="flex mini:flex-col-reverse">
-              <Hint label={scope === "shop" ? "Sign out" : "Staff sign in"}>
+              <Hint label="Sign out">
                 <Button
                   variant="ghost"
-                  onClick={account}
-                  aria-label={scope === "shop" ? "Sign out" : "Staff sign in"}
+                  onClick={leave}
+                  aria-label="Sign out"
                   className="flex-1 justify-start gap-2.5 px-2.5! text-muted-foreground mini:flex-none"
                 >
-                  {scope === "shop" ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-                  <span className="mini:hidden">
-                    {scope === "shop" ? "Sign out" : "Staff sign in"}
-                  </span>
+                  <LogOut aria-hidden="true" />
+                  <span className="mini:hidden">Sign out</span>
                 </Button>
               </Hint>
               <ThemeButton className="text-muted-foreground" />
@@ -282,10 +236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
 
-        <div
-          key={session}
-          className="min-h-0 min-w-0 flex-1 overflow-hidden bg-card lg:my-2 lg:mr-2 lg:rounded-xl lg:shadow-card"
-        >
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-card lg:my-2 lg:mr-2 lg:rounded-xl lg:shadow-card">
           {children}
         </div>
 
@@ -294,7 +245,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="flex shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
           {NAV.flatMap((group) => group.items)
-            .filter((item) => staff || !item.staff)
+            .filter((item) => !item.extra)
             .map((item) => (
               <Link
                 key={item.href}
@@ -321,17 +272,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         open={menu}
         onOpenChange={setMenu}
         parts={parts ?? []}
-        signedIn={scope === "shop"}
-        onAccount={account}
+        onLeave={leave}
         go={(href) => router.push(href)}
-      />
-      <SignIn
-        open={signingIn}
-        onClose={() => setSigningIn(false)}
-        onDone={() => {
-          setSigningIn(false);
-          void restart();
-        }}
       />
     </AppContext.Provider>
   );

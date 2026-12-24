@@ -4,7 +4,8 @@ An agent that takes spare part orders by chat in Tamil, Hindi, English or a mix.
 parts and quantities, asks one question if it isn't sure, and drafts an order. Shop staff approve
 the order before the customer gets a confirmation.
 
-Try it: https://metadesk-app.vercel.app
+- Customers order at https://metadesk-chat.vercel.app
+- Staff sign in at https://metadesk-app.vercel.app
 
 The shop, prices, stock and customers are all made up.
 
@@ -13,10 +14,10 @@ The shop, prices, stock and customers are all made up.
 | Step | State |
 |---|---|
 | 1. Text orders in a web chat | Working |
-| 2. Staff approval dashboard | Working, at `/shop` |
+| 2. Staff approval dashboard | Working, behind a sign-in |
 | 3. Voice notes, comparing speech models on Tamil | Not started |
 | 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
-| 5. WhatsApp number, then photos | Not started |
+| 5. WhatsApp number, then photos | Text orders are built and tested against a stand-in for Meta. No real number is connected yet. Photos not started |
 | 6. Logs, alerts, results | Not started |
 
 ## How a message becomes an order
@@ -33,13 +34,20 @@ approver, one question per order, and no negative stock.
 
 ## The pages
 
-- `/` shows how a message becomes an order.
-- `/chat` is the customer's side. The order appears in the chat as a bill and turns yellow once the shop confirms it.
+One Next.js app serves two addresses, and `web/src/proxy.ts` decides what each may show.
+
+The chat address (`NEXT_PUBLIC_CHAT_URL`) has only the customer chat, the parts list and that customer's own orders. The
+order appears in the chat as a bill and turns yellow once the shop confirms it. Shop pages and staff routes don't exist there.
+
+Every other address is the staff side:
+
+- `/login` is the only page that opens without a password.
 - `/shop` is where orders are checked, corrected and approved, 20 to a page.
 - `/shop/overview` has sales, best sellers and low stock for 7, 14 or 30 days, compared with the days before.
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
   names customers use for it, and a history of every sale, delivery and change.
-- `/shop/customers` lists who has ordered, how often and how much. Only staff can open it.
+- `/shop/customers` lists who has ordered, how often and how much.
+- `/shop/whatsapp` shows whether WhatsApp is connected, and how to connect it.
 
 What staff can do with stock:
 
@@ -51,19 +59,29 @@ What staff can do with stock:
 - Download the list, edit it as a spreadsheet and upload it. Every change is shown before anything is saved.
 
 Cancelling a confirmed order puts its parts back in stock and tells the customer. Cost, shelf and notes are never sent to
-visitors.
+customers.
 
-All of these share one frame (`web/src/components/AppShell.tsx`), so the sidebar stays put between them.
+The shop pages share one frame (`web/src/components/AppShell.tsx`), so the sidebar stays put between them.
 
-Staff sign in with `STAFF_API_TOKEN`. They see every order, and can add parts, change prices and counts, and teach
-the matcher new names. A visitor who hasn't signed in sees only the orders from their own chat, can't edit stock, and
-gets shop totals with no customer details. Demo stock refills a day after it was last sold, back to the last count
+Staff share one password, `STAFF_API_TOKEN`. The backend checks it on every staff request, so the split between the two
+addresses is not what keeps orders private. Ten wrong passwords from one connection block it for 15 minutes. Demo stock refills a day after it was last sold, back to the last count
 staff set.
 
 The overview starts with 84 made-up past orders. Set `SAMPLE_HISTORY=false` before the first start to leave them out.
 
 Shortcuts: Cmd+K to go anywhere, Cmd+B to shrink the sidebar. On `/shop`, arrows or J/K to move, Cmd+Enter to approve,
 D to decline, / to search.
+
+## WhatsApp
+
+Meta sends each message to `/api/whatsapp` on the chat address. The backend checks Meta's signature, saves the message,
+answers Meta, and only then reads the order. Meta may send the same event again for up to 7 days, and the saved message ID
+stops a second order.
+
+- A question with choices is sent as a list to tap. Taps carry the full part name.
+- Replies wait in the `messages` table until WhatsApp accepts them, and are tried three times.
+- If a reply can't be delivered, staff see the reason on the order. The usual one is WhatsApp's 24-hour limit.
+- Voice notes and photos get an answer asking the customer to type.
 
 ## Run it
 
@@ -73,8 +91,10 @@ Needs Docker, [uv](https://docs.astral.sh/uv/), Node 24 and pnpm.
 cp .env.example .env            # set STAFF_API_TOKEN; ANTHROPIC_API_KEY is optional
 docker compose up -d db
 cd api && uv run uvicorn app.main:app --reload
-cd web && pnpm install && pnpm dev    # http://localhost:4321
+cd web && pnpm install && pnpm dev    # staff: http://localhost:4321
 ```
+
+The customer chat is at http://chat.localhost:4321.
 
 Without a Claude key, a simple rule-based reader handles messages, and tests always use it.
 
@@ -96,5 +116,6 @@ cd web && pnpm check && pnpm build
 
 - Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
 - "Both mirrors" is treated as unclear and asked about.
+- Everyone on the staff shares one password, so the history can't tell people apart.
 - Tamil and Hindi replies need a check by a native speaker.
 - The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

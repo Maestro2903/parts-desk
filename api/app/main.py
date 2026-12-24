@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 import time
@@ -9,18 +10,18 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from . import orders, photos, shop
+from . import orders, photos, shop, whatsapp
 from .config import Settings, get_settings
 from .db import make_pool, migrate
 from .embeddings import fill_missing, make_embedder
 from .extract import make_extractor
 from .samples import add_samples
-from .seed import STAFF_EMAIL, VISITOR_EMAIL, refill, seed
+from .seed import STAFF_EMAIL, refill, seed
 from .service import Desk, LimitReached
 from .text import VEHICLES
 
@@ -52,8 +53,6 @@ class EditLine(BaseModel):
 class ShopUser:
     id: str
     name: str
-    # Set for a visitor trying the shop side: they can only reach their own demo orders.
-    customer_id: str | None = None
 
 
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)]
@@ -159,6 +158,18 @@ def public_slip(order: dict) -> dict:
 def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     settings = settings or get_settings()
     sessions_by_ip: dict[str, deque] = defaultdict(deque)
+    wrong_by_ip: dict[str, deque] = defaultdict(deque)
+
+    def visitor_ip(request: Request) -> str:
+        # The visitor's address is only trusted when the request came through our own site.
+        ip = request.client.host if request.client else "unknown"
+        return request.headers.get("x-visitor-ip", ip) if settings.proxy_secret else ip
+
+    def recent(seen: dict[str, deque], ip: str, seconds: int) -> deque:
+        times, now = seen[ip], time.monotonic()
+        while times and times[0] < now - seconds:
+            times.popleft()
+        return times
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -178,6 +189,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 log.exception("could not fill embeddings; name search still works")
         app.state.desk = Desk(pool, settings, extract or make_extractor(settings), embed)
         retried = app.state.desk.retry_unfinished()
+        app.state.desk.deliver()
         log.info("ready: migrations=%s parts_added=%s retried=%s", applied, added, retried)
         yield
         pool.close()
@@ -218,48 +230,36 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             raise HTTPException(401, "This chat has expired. Reload the page to start a new one.")
         return row
 
-    def shop_user(d: Annotated[Desk, Depends(desk)],
-                  authorization: Annotated[str, Header()] = "",
-                  x_chat_session: Annotated[str, Header(max_length=100)] = "") -> ShopUser:
+    def shop_user(request: Request, d: Annotated[Desk, Depends(desk)],
+                  authorization: Annotated[str, Header()] = "") -> ShopUser:
+        wrong = recent(wrong_by_ip, visitor_ip(request), 900)
+        if len(wrong) >= settings.wrong_passwords_per_ip:
+            raise LimitReached("Too many wrong passwords. Try again in 15 minutes.")
+        if not authorization:
+            raise HTTPException(401, "Sign in to open the shop.")
         expected = f"Bearer {settings.staff_api_token}"
-        signed_in = settings.staff_api_token and hmac.compare_digest(
-            authorization.encode(), expected.encode())
-        if authorization and not signed_in:
+        if not settings.staff_api_token or not hmac.compare_digest(authorization.encode(),
+                                                                   expected.encode()):
+            wrong.append(time.monotonic())
             raise HTTPException(401, "That password isn't right.")
-        customer = None if signed_in else session_customer(d, x_chat_session)
         with d.pool.connection() as conn:
             row = conn.execute("SELECT id::text, name FROM staff WHERE email = %s AND active",
-                               (STAFF_EMAIL if signed_in else VISITOR_EMAIL,)).fetchone()
+                               (STAFF_EMAIL,)).fetchone()
         if not row:
             raise HTTPException(403, "This staff account is turned off.")
-        return ShopUser(row["id"], row["name"], str(customer["id"]) if customer else None)
+        return ShopUser(row["id"], row["name"])
 
-    def viewer(d: Annotated[Desk, Depends(desk)],
-               authorization: Annotated[str, Header()] = "",
-               x_chat_session: Annotated[str, Header(max_length=100)] = "") -> ShopUser:
-        """Stock and totals are open to someone who hasn't chatted yet. They own no orders."""
-        try:
-            return shop_user(d, authorization, x_chat_session)
-        except HTTPException:
-            if authorization:
-                raise
-            return ShopUser("", "Visitor", str(UUID(int=0)))
-
-    def reachable(order_id: UUID, d: Annotated[Desk, Depends(desk)],
-                  user: Annotated[ShopUser, Depends(shop_user)]) -> UUID:
-        """Every route for one order goes through here, so scope can't be forgotten."""
+    def existing(order_id: UUID, d: Annotated[Desk, Depends(desk)],
+                 _: Annotated[ShopUser, Depends(shop_user)]) -> UUID:
         with d.pool.connection() as conn:
-            row = conn.execute("SELECT customer_id::text FROM orders WHERE id = %s",
-                               (order_id,)).fetchone()
-        if not row or (user.customer_id and row["customer_id"] != user.customer_id):
-            raise HTTPException(404, "Order not found.")
+            if not conn.execute("SELECT 1 FROM orders WHERE id = %s", (order_id,)).fetchone():
+                raise HTTPException(404, "Order not found.")
         return order_id
 
     DeskDep = Annotated[Desk, Depends(desk)]
     Customer = Annotated[dict, Depends(session_customer)]
-    Shop = Annotated[ShopUser, Depends(shop_user)]
-    Viewer = Annotated[ShopUser, Depends(viewer)]
-    OrderId = Annotated[UUID, Depends(reachable)]
+    Staff = Annotated[ShopUser, Depends(shop_user)]
+    OrderId = Annotated[UUID, Depends(existing)]
 
     @app.get("/healthz")
     def health():
@@ -274,16 +274,10 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     @app.post("/api/chat/session", status_code=201)
     def start_session(request: Request, d: DeskDep):
-        # The visitor's address is only trusted when the request came through our Worker.
-        ip = request.client.host if request.client else "unknown"
-        if settings.proxy_secret:
-            ip = request.headers.get("x-visitor-ip", ip)
-        recent, now = sessions_by_ip[ip], time.monotonic()
-        while recent and recent[0] < now - 3600:
-            recent.popleft()
-        if len(recent) >= settings.sessions_per_hour_per_ip:
+        started = recent(sessions_by_ip, visitor_ip(request), 3600)
+        if len(started) >= settings.sessions_per_hour_per_ip:
             raise LimitReached("Too many new chats from this connection. Try again in an hour.")
-        recent.append(now)
+        started.append(time.monotonic())
         with d.pool.connection() as conn:
             refill(conn)
         token = secrets.token_urlsafe(24)
@@ -320,6 +314,55 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                                      "Try again.") from error
         return conversation(d, customer, after)
 
+    @app.get("/api/whatsapp")
+    def confirm_webhook(mode: Annotated[str, Query(alias="hub.mode")] = "",
+                        token: Annotated[str, Query(alias="hub.verify_token")] = "",
+                        challenge: Annotated[str, Query(alias="hub.challenge")] = ""):
+        """Meta calls this once, when the address is saved in its dashboard."""
+        ours = settings.whatsapp_verify_token
+        if mode != "subscribe" or not ours or not hmac.compare_digest(token.encode(),
+                                                                      ours.encode()):
+            raise HTTPException(403, "The verify token doesn't match.")
+        return PlainTextResponse(challenge)
+
+    @app.post("/api/whatsapp")
+    async def whatsapp_event(request: Request, d: DeskDep, later: BackgroundTasks,
+                             x_hub_signature_256: Annotated[str, Header()] = ""):
+        body = await request.body()
+        if not whatsapp.signed_by_meta(body, x_hub_signature_256, settings.whatsapp_app_secret):
+            raise HTTPException(401, "Not signed by Meta.")
+
+        def store() -> tuple[list[UUID], str]:
+            messages, undelivered = whatsapp.read(json.loads(body),
+                                                  settings.whatsapp_phone_number_id)
+            for lost in undelivered:
+                d.not_delivered(lost.provider_id, lost.reason)
+            saved = [d.save(d.customer("whatsapp", m.sender, m.name), m.id, m.text, m.kind)
+                     for m in messages]
+            return saved, messages[-1].id if messages else ""
+        # Any error here makes Meta send the same event again, and saving twice is harmless.
+        saved, newest = await run_in_threadpool(store)
+        if saved:
+            later.add_task(d.whatsapp.seen, newest)
+            later.add_task(d.answer, saved)
+        return {"ok": True}
+
+    @app.get("/api/staff/whatsapp")
+    def whatsapp_state(d: DeskDep, user: Staff):
+        state = {"missing": d.whatsapp.missing, "number": None, "name": None, "problem": None}
+        if not state["missing"]:
+            try:
+                state |= d.whatsapp.number()
+            except whatsapp.SendFailed as error:
+                state["problem"] = error.reason
+        with d.pool.connection() as conn:
+            state |= conn.execute("""
+                SELECT max(created_at) FILTER (WHERE direction = 'in') AS last_message,
+                       count(*) FILTER (WHERE direction = 'out' AND status = 'failed'
+                                        AND created_at > now() - interval '7 days') AS failed
+                FROM messages WHERE channel = 'whatsapp'""").fetchone()
+        return state
+
     @app.get("/api/parts")
     def every_part(d: DeskDep):
         with d.pool.connection() as conn:
@@ -336,25 +379,17 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     @app.get("/api/staff/summary")
-    def summary(d: DeskDep, user: Viewer,
+    def summary(d: DeskDep, user: Staff,
                 days: Annotated[int, Query(ge=1, le=90)] = 14):
         with d.pool.connection() as conn:
             totals = shop.summary(conn, days)
-            # What the AI costs is the shop's business, not a visitor's.
-            totals["model"] = None if user.customer_id else shop.model_use(conn, days)
+            totals["model"] = shop.model_use(conn, days)
         return totals
 
-    def staff_only(user: Shop) -> ShopUser:
-        if user.customer_id:
-            raise HTTPException(403, "Sign in as staff to do that.")
-        return user
-
-    Staff = Annotated[ShopUser, Depends(staff_only)]
-
     @app.get("/api/staff/parts")
-    def staff_parts(d: DeskDep, user: Viewer):
+    def staff_parts(d: DeskDep, user: Staff):
         with d.pool.connection() as conn:
-            return {"parts": shop.list_parts(conn, staff=not user.customer_id)}
+            return {"parts": shop.list_parts(conn, staff=True)}
 
     def found(part: dict | None) -> dict:
         if not part:
@@ -362,9 +397,9 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         return part
 
     @app.get("/api/staff/parts/{part_id}")
-    def one_part(part_id: UUID, d: DeskDep, user: Viewer):
+    def one_part(part_id: UUID, d: DeskDep, user: Staff):
         with d.pool.connection() as conn:
-            return found(shop.part_detail(conn, part_id, user.customer_id))
+            return found(shop.part_detail(conn, part_id))
 
     @app.patch("/api/staff/parts/{part_id}")
     def update_part(part_id: UUID, body: PartUpdate, d: DeskDep, user: Staff):
@@ -441,11 +476,11 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         return one_part(part_id, d, user)
 
     @app.get("/api/staff/me")
-    def me(user: Shop):
-        return {"name": user.name, "scope": "own" if user.customer_id else "shop"}
+    def me(user: Staff):
+        return {"name": user.name}
 
     @app.get("/api/staff/orders")
-    def list_orders(d: DeskDep, user: Shop,
+    def list_orders(d: DeskDep, user: Staff,
                     status: Literal["awaiting_approval", "confirmed", "rejected"]
                     = "awaiting_approval",
                     search: Annotated[str, Query(max_length=60)] = "",
@@ -453,14 +488,12 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                     size: Annotated[int, Query(ge=1, le=100)] = 20):
         # Declined and cancelled orders share a tab.
         shown = ["rejected", "cancelled"] if status == "rejected" else [status]
-        scope = {"c": user.customer_id, "s": shown, "q": shop.like(search),
+        scope = {"s": shown, "q": shop.like(search),
                  "n": size, "skip": (page - 1) * size}
         with d.pool.connection() as conn:
             counts = conn.execute("""
                 SELECT CASE status WHEN 'cancelled' THEN 'rejected' ELSE status END AS status,
-                       count(*) AS n FROM orders
-                WHERE (%(c)s::uuid IS NULL OR customer_id = %(c)s::uuid) GROUP BY 1""",
-                scope).fetchall()
+                       count(*) AS n FROM orders GROUP BY 1""").fetchall()
             rows = conn.execute("""
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
                        o.total_paise, o.created_at, o.approved_at, count(*) OVER () AS found,
@@ -468,7 +501,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                         FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                         WHERE l.order_id = o.id) AS items
                 FROM orders o JOIN customers c ON c.id = o.customer_id
-                WHERE o.status = ANY(%(s)s) AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
+                WHERE o.status = ANY(%(s)s)
                   AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s OR EXISTS (
                       SELECT 1 FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                       WHERE l.order_id = o.id AND (p.name ILIKE %(q)s OR l.raw_text ILIKE %(q)s)))
@@ -484,6 +517,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             chat = conn.execute("""
                 SELECT * FROM (
                     SELECT seq, external_id, direction, kind, body, options, status, created_at,
+                           CASE WHEN direction = 'out' THEN error END AS problem,
                            coalesce(order_id = %(o)s, false) AS about_this_order
                     FROM messages WHERE customer_id = %(c)s ORDER BY seq DESC LIMIT 60) recent
                 ORDER BY seq""", {"o": order_id, "c": order["customer_id"]}).fetchall()
@@ -494,20 +528,34 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 WHERE e.order_id = %s ORDER BY e.id""", (order_id,)).fetchall()
         return {"order": order, "messages": chat, "events": events}
 
+    def tell(d: Desk, later: BackgroundTasks) -> None:
+        """Send now, so staff see at once if WhatsApp refused. A slow network retries after."""
+        if not d.deliver():
+            later.add_task(d.answer, [])
+
     @app.post("/api/staff/orders/{order_id}/approve")
-    def approve(order_id: OrderId, body: Decision, d: DeskDep, user: Shop):
-        return d.approve(order_id, user.id, body.version)
+    def approve(order_id: OrderId, body: Decision, d: DeskDep, user: Staff,
+                later: BackgroundTasks):
+        order = d.approve(order_id, user.id, body.version)
+        tell(d, later)
+        return order
 
     @app.post("/api/staff/orders/{order_id}/reject")
-    def reject(order_id: OrderId, body: Rejection, d: DeskDep, user: Shop):
-        return d.reject(order_id, user.id, body.version, body.reason)
+    def reject(order_id: OrderId, body: Rejection, d: DeskDep, user: Staff,
+               later: BackgroundTasks):
+        order = d.reject(order_id, user.id, body.version, body.reason)
+        tell(d, later)
+        return order
 
     @app.post("/api/staff/orders/{order_id}/cancel")
-    def cancel(order_id: OrderId, body: Rejection, d: DeskDep, user: Shop):
-        return d.cancel(order_id, user.id, body.version, body.reason)
+    def cancel(order_id: OrderId, body: Rejection, d: DeskDep, user: Staff,
+               later: BackgroundTasks):
+        order = d.cancel(order_id, user.id, body.version, body.reason)
+        tell(d, later)
+        return order
 
     @app.put("/api/staff/orders/{order_id}/lines")
-    def edit(order_id: OrderId, body: Edit, d: DeskDep, user: Shop):
+    def edit(order_id: OrderId, body: Edit, d: DeskDep, user: Staff):
         lines = [{"line_id": str(x.line_id) if x.line_id else None,
                   "part_id": str(x.part_id) if x.part_id else None, "qty": x.qty}
                  for x in body.lines]

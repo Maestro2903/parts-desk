@@ -3,8 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
 from app.extract import Extraction, ExtractionFailed, Item, Usage, rule_extract
+from app.main import create_app
 from tests.conftest import STAFF, Chat
 
 
@@ -258,23 +260,29 @@ def test_editing_keeps_the_customers_change_request(client, chat, order_of):
     assert "change" in saved["notes"][0] and saved["needs_person"]
 
 
-def test_visitor_sees_and_approves_only_their_own_orders(client, chat, order_of):
+def test_a_customer_cannot_reach_anything_on_the_shop_side(client, chat, order_of):
     chat.send("activa air filter 1")
     [order] = order_of(chat)
-    other = Chat(client)
-    path = f"/api/staff/orders/{order['id']}"
-    assert client.get("/api/staff/orders", headers=other.headers).json()["orders"] == []
-    assert client.get(path, headers=other.headers).status_code == 404
-    assert put(client, order, [{"part_id": None, "qty": 1}], other.headers).status_code == 404
-    for action in ("approve", "reject"):
-        r = client.post(f"{path}/{action}", headers=other.headers,
-                        json={"version": order["version"], "reason": "x"})
-        assert r.status_code == 404
-    assert client.get("/api/staff/me", headers=chat.headers).json()["scope"] == "own"
-    mine = client.get("/api/staff/orders", headers=chat.headers).json()
-    assert [o["id"] for o in mine["orders"]] == [order["id"]]
-    r = client.post(f"{path}/approve", headers=chat.headers, json={"version": order["version"]})
-    assert r.status_code == 200
+    part = order["lines"][0]["part_id"]
+    routes = [r for r in client.app.routes if r.path.startswith("/api/staff/")]
+    assert len(routes) > 20
+    for route in routes:
+        path = route.path.format(order_id=order["id"], part_id=part, name_id=1,
+                                 customer_id=order["customer_id"])
+        for method in route.methods:
+            r = client.request(method, path, headers=chat.headers, json={})
+            assert r.status_code == 401, (method, path, r.status_code)
+    [same] = order_of(chat)
+    assert same["status"] == "awaiting_approval"
+
+
+def test_guessing_the_password_is_stopped(client, desk, monkeypatch):
+    monkeypatch.setattr(desk.settings, "wrong_passwords_per_ip", 3)
+    with TestClient(create_app(desk.settings, extract=rule_extract)) as fresh:
+        wrong = {"Authorization": "Bearer guess"}
+        codes = [fresh.get("/api/staff/me", headers=wrong).status_code for _ in range(4)]
+        assert codes == [401, 401, 401, 429]
+        assert fresh.get("/api/staff/me", headers=STAFF).status_code == 429
 
 
 def test_stock_refills_after_a_day(client, db):
@@ -323,13 +331,14 @@ def test_search_finds_orders_and_treats_symbols_as_text(client, chat, order_of):
     [order] = order_of(chat)
 
     def search(q):
-        found = client.get("/api/staff/orders", headers=chat.headers, params={"search": q}).json()
+        found = client.get("/api/staff/orders", headers=STAFF, params={"search": q}).json()
         return [o["order_no"] for o in found["orders"]]
-    assert search(str(order["order_no"])) == [order["order_no"]] == search("air filter")
-    assert search("clutch") == search("%") == search("_") == []
+    assert search(str(order["order_no"])) == [order["order_no"]]
+    assert order["order_no"] in search("air filter") and order["order_no"] not in search("clutch")
+    assert search("%") == search("_") == []
 
 
-def test_summary_counts_and_hides_model_cost_from_visitors(client, chat, order_of):
+def test_summary_counts_confirmed_orders(client, chat, order_of):
     before = client.get("/api/staff/summary", headers=STAFF).json()["totals"]
     chat.send("activa air filter 1")
     [order] = order_of(chat)
@@ -338,13 +347,11 @@ def test_summary_counts_and_hides_model_cost_from_visitors(client, chat, order_o
     assert after["totals"]["value_paise"] == before["value_paise"] + order["total_paise"]
     assert len(after["days"]) == 14 and after["days"][-1]["confirmed"] >= 1
     assert after["model"] is not None
-    assert client.get("/api/staff/summary", headers=chat.headers).json()["model"] is None
 
 
-def test_only_staff_can_change_stock_and_price(client, chat, db):
+def test_stock_and_price_can_be_changed(client, db):
     part = db.execute("SELECT id FROM parts WHERE sku = 'HRN-12-L'").fetchone()["id"]
     path = f"/api/staff/parts/{part}"
-    assert client.patch(path, json={"stock_qty": 1}, headers=chat.headers).status_code == 403
     assert client.patch(path, json={"stock_qty": -1}, headers=STAFF).status_code == 422
     saved = client.patch(path, json={"stock_qty": 7}, headers=STAFF).json()
     assert saved["stock_qty"] == 7 and saved["price_paise"] == 22000
@@ -355,12 +362,12 @@ def test_order_pages_cover_everything_once(client, chat):
         chat.send("activa air filter 1")
 
     def page(n):
-        return client.get("/api/staff/orders", headers=chat.headers,
+        return client.get("/api/staff/orders", headers=STAFF,
                           params={"page": n, "size": 2}).json()
-    pages = [page(n) for n in (1, 2, 3)]
-    assert [len(p["orders"]) for p in pages] == [2, 2, 1]
-    assert {p["total"] for p in pages} == {5}
-    assert len({o["id"] for p in pages for o in p["orders"]}) == 5
+    total = page(1)["total"]
+    pages = [page(n) for n in range(1, (total + 1) // 2 + 1)]
+    assert total >= 5 and {p["total"] for p in pages} == {total}
+    assert len({o["id"] for p in pages for o in p["orders"]}) == total
 
 
 def test_part_changes_are_recorded_and_survive_a_refill(client, chat, db):
@@ -372,7 +379,6 @@ def test_part_changes_are_recorded_and_survive_a_refill(client, chat, db):
     changes = client.get(path, headers=STAFF).json()["changes"]
     assert [(c["field"], c["new_value"], c["actor"]) for c in changes] == [
         ("stock_qty", 2, "Demo Staff"), ("price_paise", 19900, "Demo Staff")]
-    assert client.get(path, headers=chat.headers).json()["changes"] == []
     db.execute("UPDATE parts SET updated_at = now() - interval '2 days' WHERE id = %s",
                (part["id"],))
     client.post("/api/chat/session")
@@ -382,7 +388,6 @@ def test_part_changes_are_recorded_and_survive_a_refill(client, chat, db):
 def test_a_new_part_can_be_ordered_by_its_local_name(client, chat, order_of):
     new = {"name": "Mud Flap", "category": "body", "price_paise": 15000, "stock_qty": 9,
            "vehicles": ["Activa 6G"], "names": ["சேறு தடுப்பு"]}
-    assert client.post("/api/staff/parts", json=new, headers=chat.headers).status_code == 403
     part = client.post("/api/staff/parts", json=new, headers=STAFF).json()
     assert part["name"] == "Mud Flap - Honda Activa 6G" and part["sku"] == "BDY-101"
     assert client.post("/api/staff/parts", json=new, headers=STAFF).status_code == 409
@@ -414,14 +419,11 @@ def test_sample_orders_are_added_once_and_leave_stock_alone(database_url, client
         conn.rollback()
 
 
-def test_overview_covers_the_days_asked_for_without_signing_in(client):
+def test_overview_covers_the_days_asked_for(client):
     for days in (7, 14, 30):
-        found = client.get("/api/staff/summary", params={"days": days}).json()
-        assert len(found["days"]) == days and found["model"] is None
-    part = client.get("/api/parts").json()["parts"][0]
-    seen = client.get(f"/api/staff/parts/{part['id']}").json()
-    assert seen["orders"] == [] and seen["changes"] == []
-    assert client.get("/api/staff/orders").status_code == 401
+        found = client.get("/api/staff/summary", headers=STAFF,
+                           params={"days": days}).json()
+        assert len(found["days"]) == days
 
 
 def part_for(client, name):
@@ -436,16 +438,13 @@ def test_every_detail_can_be_edited_but_not_blanked(client, chat):
     new = {"name": "Loud Horn 12V", "brand": "Blaro", "category": "electrical", "unit": "set",
            "price_paise": 25000, "cost_paise": 18000, "min_stock": 6, "location": "Rack B2",
            "notes": "Order from Ravi", "vehicles": ["Activa 6G", "Shine 125"]}
-    assert client.patch(path, json=new, headers=chat.headers).status_code == 403
     saved = client.patch(path, json=new, headers=STAFF).json()
     assert all(saved[k] == v for k, v in new.items() if k != "vehicles")
     detail = client.get(path, headers=STAFF).json()
     assert detail["vehicles"] == ["Activa 6G", "Shine 125"]
     assert "loud horn 12v" in [n["alias"] for n in detail["names"]]
-    seen = client.get(path, headers=chat.headers).json()["part"]
     public = next(p for p in client.get("/api/parts").json()["parts"] if p["id"] == part["id"])
-    for shown in (seen, public):
-        assert not {"cost_paise", "notes", "location"} & set(shown)
+    assert not {"cost_paise", "notes", "location"} & set(public)
     for bad in ({"name": None}, {"price_paise": 0}, {"vehicles": ["Batmobile"]}, {"name": " "}):
         assert client.patch(path, json=bad, headers=STAFF).status_code == 422
     client.patch(path, headers=STAFF, json={
@@ -477,11 +476,12 @@ def test_stock_moves_need_a_reason_and_follow_sales(client, chat, order_of):
     assert [c["reason"] for c in history] == ["cancelled", "sold", "damaged", "delivery"]
     assert history[0]["order_no"] == order["order_no"]
     assert "cancelled" in chat.messages()[-1]["body"]
-    listed = client.get("/api/staff/orders", params={"status": "rejected"}, headers=chat.headers)
-    assert listed.json()["total"] == listed.json()["counts"]["rejected"] == 1
+    listed = client.get("/api/staff/orders", params={"status": "rejected"}, headers=STAFF).json()
+    assert listed["total"] == listed["counts"]["rejected"]
+    assert order["id"] in [o["id"] for o in listed["orders"]]
 
 
-def test_photos_are_cleaned_and_only_staff_can_add_them(client, chat):
+def test_photos_are_cleaned(client):
     import io
 
     from PIL import Image
@@ -492,7 +492,6 @@ def test_photos_are_cleaned_and_only_staff_can_add_them(client, chat):
     raw = io.BytesIO()
     Image.new("RGB", (1600, 1200), "red").save(raw, "JPEG", exif=exif)
     assert client.get(public).status_code == 404
-    assert client.put(path, content=raw.getvalue(), headers=chat.headers).status_code == 403
     assert client.put(path, content=b"<svg onload=alert(1)>", headers=STAFF).status_code == 409
     assert client.put(path, content=b"0" * 4_200_000, headers=STAFF).status_code == 413
     assert client.put(path, content=raw.getvalue(), headers=STAFF).json()["image"]
@@ -513,7 +512,6 @@ def test_archived_parts_leave_the_shop_but_can_come_back(client, chat):
                            headers=STAFF)
     assert bulk(active=False).json() == {"changed": 1}
     assert part["id"] not in [p["id"] for p in client.get("/api/parts").json()["parts"]]
-    assert client.get(f"/api/staff/parts/{part['id']}").status_code == 404
     assert bulk(active=True, price_percent=10).status_code == 200
     now = part_for(client, "Horn 12V")
     assert now["active"] and now["price_paise"] == round(part["price_paise"] * 1.1 / 100) * 100
@@ -541,9 +539,8 @@ def test_import_previews_first_and_saves_all_or_nothing(client):
     assert [r["kind"] for r in send([row], False)] == ["same"]
 
 
-def test_only_staff_see_customers(client, chat):
+def test_customers_and_their_orders(client, chat):
     chat.send("activa horn 1")
-    assert client.get("/api/staff/customers", headers=chat.headers).status_code == 403
     first = client.get("/api/staff/customers", headers=STAFF).json()["customers"][0]
     assert first["orders"] == 1
     orders = client.get(f"/api/staff/customers/{first['id']}", headers=STAFF).json()["orders"]

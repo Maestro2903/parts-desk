@@ -15,6 +15,13 @@ class Settings(BaseSettings):
     cf_account_id: str = ""
     cf_ai_token: str = ""
 
+    # From Meta's app dashboard. WhatsApp stays off until all four are set.
+    whatsapp_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_api_version: str = "v27.0"
+
     # Fill the demo with made-up past orders. Turn this off for a real shop.
     sample_history: bool = True
 
@@ -24,6 +31,7 @@ class Settings(BaseSettings):
     all_messages_per_day: int = 1000
     model_calls_per_day: int = 500
     sessions_per_hour_per_ip: int = 20
+    wrong_passwords_per_ip: int = 10
 
 
 @lru_cache

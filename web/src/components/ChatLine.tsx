@@ -11,11 +11,13 @@ export function ChatLine(props: {
   time?: string;
   read: boolean;
   compact?: boolean;
+  /** Why this reply never reached the customer. Only staff see it. */
+  problem?: string | null;
 }) {
   const { mine, first = true, last = true } = props;
   const Tick = props.read ? CheckCheck : Check;
   return (
-    <div className={cn("flex", mine ? "justify-end" : "justify-start")}>
+    <div className={cn("flex flex-col", mine ? "items-end" : "items-start")}>
       <div
         className={cn(
           "w-fit max-w-[85%] rounded-[1.125rem] px-3.5 py-2 leading-normal wrap-anywhere whitespace-pre-line",
@@ -37,6 +39,9 @@ export function ChatLine(props: {
           )}
         </span>
       </div>
+      {props.problem && (
+        <p className="mt-1 max-w-[85%] text-xs text-destructive">Not delivered. {props.problem}</p>
+      )}
     </div>
   );
 }

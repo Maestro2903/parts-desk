@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useApp } from "@/components/AppShell";
 import { SearchBox } from "@/components/Catalogue";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
@@ -31,20 +30,10 @@ const HEAD =
   "sticky top-0 z-10 h-10 bg-card px-3 text-[0.8125rem] font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]";
 
 export function CustomersPage() {
-  const { scope, account } = useApp();
   return (
     <div className="flex h-full flex-col">
       <PageBar title="Customers" />
-      {scope === null ? (
-        <Loading />
-      ) : scope !== "shop" ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-          <p>Only staff can see who the customers are.</p>
-          <Button onClick={account}>Staff sign in</Button>
-        </div>
-      ) : (
-        <List />
-      )}
+      <List />
     </div>
   );
 }

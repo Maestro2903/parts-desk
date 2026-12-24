@@ -1,12 +1,12 @@
 import {
   ChartNoAxesColumn,
   Inbox,
-  LogIn,
   LogOut,
   MessageCircle,
   Moon,
   Package,
   PanelLeft,
+  Users,
 } from "lucide-react";
 import { toggleSidebar } from "@/components/AppShell";
 import { useTheme } from "next-themes";
@@ -26,8 +26,7 @@ export function CommandMenu(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   parts: Part[];
-  signedIn: boolean;
-  onAccount: () => void;
+  onLeave: () => void;
   go: (href: string) => void;
 }) {
   const { resolvedTheme, setTheme } = useTheme();
@@ -39,7 +38,8 @@ export function CommandMenu(props: {
     { label: "Orders", icon: Inbox, href: "/shop" },
     { label: "Overview", icon: ChartNoAxesColumn, href: "/shop/overview" },
     { label: "Stock", icon: Package, href: "/shop/stock" },
-    { label: "Customer chat", icon: MessageCircle, href: "/chat" },
+    { label: "Customers", icon: Users, href: "/shop/customers" },
+    { label: "WhatsApp", icon: MessageCircle, href: "/shop/whatsapp" },
   ];
   return (
     <CommandDialog
@@ -82,9 +82,9 @@ export function CommandMenu(props: {
             Show or hide the sidebar labels
             <CommandShortcut className="tracking-normal">⌘B</CommandShortcut>
           </CommandItem>
-          <CommandItem value="Staff sign in sign out" onSelect={run(props.onAccount)}>
-            {props.signedIn ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-            {props.signedIn ? "Sign out" : "Staff sign in"}
+          <CommandItem value="Sign out" onSelect={run(props.onLeave)}>
+            <LogOut aria-hidden="true" />
+            Sign out
           </CommandItem>
         </CommandGroup>
         <CommandGroup heading="Parts">

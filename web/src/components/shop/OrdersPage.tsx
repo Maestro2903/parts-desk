@@ -2,7 +2,6 @@
 
 import { cn } from "cn";
 import { ArrowLeft, MessagesSquare } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
@@ -12,7 +11,6 @@ import { Pager } from "@/components/Pager";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
 import { Status } from "@/components/shop/Status";
-import { Welcome } from "@/components/shop/Welcome";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -47,42 +45,10 @@ const says = (error: unknown) =>
 const SIZE = 20;
 
 export function OrdersPage() {
-  const { scope, failed, retry } = useApp();
   return (
     <div className="flex h-full flex-col">
-      <PageBar title="Orders" note={scope === "own" ? "Only your own demo orders" : undefined}>
-        <Button asChild variant="outline" size="sm" className="max-sm:hidden">
-          <Link href="/chat">New order by chat</Link>
-        </Button>
-      </PageBar>
-      {failed ? (
-        <div
-          role="alert"
-          className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center"
-        >
-          <p>{failed}</p>
-          <Button variant="outline" onClick={() => void retry()}>
-            Try again
-          </Button>
-        </div>
-      ) : scope === null ? (
-        <div
-          role="status"
-          aria-label="Loading the shop"
-          className="grid flex-1 gap-6 p-4 lg:grid-cols-[17rem_1fr]"
-        >
-          <div className="space-y-3">
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-18" />
-            ))}
-          </div>
-          <Skeleton className="hidden h-80 lg:block" />
-        </div>
-      ) : scope === "none" ? (
-        <Welcome />
-      ) : (
-        <OrdersDesk />
-      )}
+      <PageBar title="Orders" />
+      <OrdersDesk />
     </div>
   );
 }
@@ -360,16 +326,10 @@ function OrdersDesk() {
                   ? `Nothing matches "${search}".`
                   : TABS.find((item) => item.id === tab)?.empty}
               </p>
-              {search ? (
+              {search && (
                 <Button variant="outline" onClick={() => setSearch("")}>
                   Clear search
                 </Button>
-              ) : (
-                tab === "awaiting_approval" && (
-                  <Button asChild variant="outline">
-                    <Link href="/chat">Send an order as a customer</Link>
-                  </Button>
-                )
               )}
             </div>
           ) : (
@@ -453,6 +413,10 @@ function OrdersDesk() {
               <OrderSheet
                 key={opened.order.id}
                 order={opened.order}
+                undelivered={
+                  opened.messages.findLast((m) => m.about_this_order && m.direction === "out")
+                    ?.problem ?? null
+                }
                 parts={parts ?? []}
                 busy={busy}
                 error={error}

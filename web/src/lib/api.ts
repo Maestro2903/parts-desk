@@ -105,7 +105,7 @@ export type ShopOrder = {
   lines: ShopLine[];
 };
 
-export type ShopMessage = ChatMessage & { about_this_order: boolean };
+export type ShopMessage = ChatMessage & { about_this_order: boolean; problem: string | null };
 export type OrderEvent = {
   id: number;
   action: "submitted" | "flagged" | "edited" | "approved" | "rejected" | "cancelled";
@@ -129,7 +129,7 @@ export type Summary = {
   low_stock: { id: string; name: string; category: Category; stock_qty: number }[];
   languages: { language: "en" | "ta" | "hi"; n: number }[];
   has_samples: boolean;
-  model: { calls: number; cost_usd: number; latency_ms: number; failed: number } | null;
+  model: { calls: number; cost_usd: number; latency_ms: number; failed: number };
 };
 export type PartDetail = {
   part: Part;
@@ -281,15 +281,32 @@ export const readMessages = (after: number) => chat(after);
 export const sendMessage = (after: number, id: string, text: string) => chat(after, { id, text });
 export const loadParts = () => call<{ parts: Part[] }>("/api/parts").then((found) => found.parts);
 
-// The shop side. Staff are known by a cookie; a visitor only by their own chat.
+// The shop side. Staff are known by a cookie, which our server adds to each call.
+const staff = async <T>(path: string, init: RequestInit): Promise<T> => {
+  try {
+    return await call<T>(`/api/staff/${path}`, init);
+  } catch (error) {
+    // The password was changed or the sign-in ran out.
+    if (error instanceof ApiError && error.status === 401) {
+      window.location.assign(
+        `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
+      );
+    }
+    throw error;
+  }
+};
 const shop = <T>(path: string, method = "GET", body?: unknown) =>
-  call<T>(`/api/staff/${path}`, {
-    method,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    headers: { "X-Chat-Session": localStorage.getItem(KEY) ?? "" },
-  });
+  staff<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
-export const whoAmI = () => shop<{ name: string; scope: "own" | "shop" }>("me");
+export type WhatsAppState = {
+  missing: string[];
+  number: string | null;
+  name: string | null;
+  problem: string | null;
+  last_message: string | null;
+  failed: number;
+};
+export const loadWhatsApp = () => shop<WhatsAppState>("whatsapp");
 export const loadQueue = (status: OrderStatus, search = "", page = 1, size = 20) =>
   shop<Queue>(
     `orders?${new URLSearchParams({ status, search, page: String(page), size: String(size) })}`,
@@ -313,7 +330,7 @@ export const changeParts = (
 export const importParts = (rows: ImportRow[], save: boolean) =>
   shop<{ rows: ImportResult[] }>("parts/import", "POST", { rows, save });
 export const savePhoto = (id: string, photo: Blob) =>
-  call<Part>(`/api/staff/parts/${id}/photo`, {
+  staff<Part>(`parts/${id}/photo`, {
     method: "PUT",
     body: photo,
     headers: { "Content-Type": photo.type },

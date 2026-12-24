@@ -28,7 +28,8 @@ def settings_for(url, **extra):
     return Settings(_env_file=None, database_url=url, staff_api_token="test-staff",
                     sample_history=False,
                     **{"messages_per_minute": 1000, "messages_per_day": 1000,
-                       "sessions_per_hour_per_ip": 1000, "all_messages_per_day": 100000, **extra})
+                       "sessions_per_hour_per_ip": 1000,
+                       "wrong_passwords_per_ip": 1000, "all_messages_per_day": 100000, **extra})
 
 
 @pytest.fixture(scope="session")

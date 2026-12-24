@@ -89,16 +89,8 @@ export function Catalogue({ onPick }: { onPick: (name: string) => void }) {
   );
 
   return (
-    <section aria-label="Parts in this shop" className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-3 border-b px-4 pt-4 pb-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-base font-semibold">Parts in this shop</h2>
-          {parts && (
-            <p className="text-[0.8125rem] text-muted-foreground tabular-nums">
-              {shown.length} parts
-            </p>
-          )}
-        </div>
+    <section aria-label="Parts in this shop" className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 space-y-3 border-b px-4 pb-3">
         <SearchBox value={search} onChange={setSearch} label="Search by part or bike" />
         <CategoryChips value={category} onChange={setCategory} />
       </div>
@@ -145,7 +137,11 @@ export function Catalogue({ onPick }: { onPick: (name: string) => void }) {
                         {part.name}
                       </span>
                       <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
-                        {part.stock_qty ? `${part.stock_qty} in stock` : "Out of stock"}
+                        {part.stock_qty > 5
+                          ? "In stock"
+                          : part.stock_qty
+                            ? `Only ${part.stock_qty} left`
+                            : "Out of stock"}
                       </span>
                     </span>
                     <span className="grid justify-items-end font-medium tabular-nums">

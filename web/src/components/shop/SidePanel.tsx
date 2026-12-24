@@ -62,7 +62,8 @@ function Messages({ order, messages }: Opened) {
                 mine={message.direction === "out"}
                 first={first}
                 time={message.created_at}
-                read
+                read={message.status !== "failed"}
+                problem={message.problem}
               />
             </div>
           );

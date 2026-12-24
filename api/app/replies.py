@@ -54,6 +54,19 @@ T = {
         "en": "The shop has cancelled order #{no}.",
         "ta": "ஆர்டர் #{no} கடையால் ரத்து செய்யப்பட்டது.",
         "hi": "दुकान ने ऑर्डर #{no} रद्द कर दिया है।"},
+    "pick": {"en": "Choose", "ta": "தேர்வு செய்க", "hi": "चुनिए"},
+    "text_only": {
+        "en": "I can only read typed messages for now. "
+              "Please type the part, the bike and how many.",
+        "ta": "இப்போதைக்கு எழுத்து மெசேஜ் மட்டுமே படிக்க முடியும். "
+              "பாகம், வண்டி, எத்தனை என்று எழுதி அனுப்புங்கள்.",
+        "hi": "अभी मैं सिर्फ़ लिखे हुए मैसेज पढ़ सकता हूँ। "
+              "पार्ट, गाड़ी और कितने चाहिए, लिखकर भेजिए।"},
+    "trouble": {
+        "en": "Sorry, I couldn't read that message. Please send it again in a few minutes.",
+        "ta": "மன்னிக்கவும், அந்த மெசேஜைப் படிக்க முடியவில்லை. "
+              "சில நிமிடங்களில் மீண்டும் அனுப்புங்கள்.",
+        "hi": "माफ़ कीजिए, वह मैसेज पढ़ा नहीं जा सका। कुछ मिनट बाद फिर भेजिए।"},
     "change_sent": {
         "en": "I've passed your change for order #{no} to the shop. They will check it.",
         "ta": "ஆர்டர் #{no} மாற்றத்தை கடைக்கு சொல்லிவிட்டேன். அவர்கள் பார்ப்பார்கள்.",

@@ -76,7 +76,7 @@ function useView() {
 }
 
 function Stock() {
-  const { parts, everyPart, partsFailed, reloadParts, setPart, signedIn, account } = useApp();
+  const { parts, everyPart, partsFailed, reloadParts, setPart } = useApp();
   const view = useView();
   const [typed, setTyped] = useState(view.search);
   const [adding, setAdding] = useState(false);
@@ -110,7 +110,7 @@ function Stock() {
   const page = Math.min(view.page, Math.max(1, Math.ceil(shown.length / size)));
   const rows = shown.slice((page - 1) * size, page * size);
   // Only what is listed can be changed, so a filter never leaves hidden parts ticked.
-  const chosen = signedIn ? shown.filter((part) => ticked.has(part.id)).map((part) => part.id) : [];
+  const chosen = shown.filter((part) => ticked.has(part.id)).map((part) => part.id);
   const allTicked = rows.length > 0 && rows.every((part) => ticked.has(part.id));
   const tick = (ids: string[], on: boolean) =>
     setTicked((now) => {
@@ -125,9 +125,7 @@ function Stock() {
     ["all", "All"],
     ["low", "Running low"],
     ["out", "Out of stock"],
-    ...(signedIn && everyPart?.some(fits.archived)
-      ? ([["archived", "Archived"]] as [Level, string][])
-      : []),
+    ...(everyPart?.some(fits.archived) ? ([["archived", "Archived"]] as [Level, string][]) : []),
   ];
   const filtered = Boolean(search || category || level !== "all");
   const worth = (parts ?? []).reduce((sum, part) => sum + part.stock_qty * part.price_paise, 0);
@@ -200,27 +198,19 @@ function Stock() {
           <Download aria-hidden="true" />
           Download
         </Button>
-        {signedIn && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setImporting(true)}
-            className="max-md:hidden"
-          >
-            <Upload aria-hidden="true" />
-            Upload
-          </Button>
-        )}
-        {signedIn ? (
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus aria-hidden="true" />
-            Add a part
-          </Button>
-        ) : (
-          <Button size="sm" variant="outline" onClick={account}>
-            Sign in to edit
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setImporting(true)}
+          className="max-md:hidden"
+        >
+          <Upload aria-hidden="true" />
+          Upload
+        </Button>
+        <Button size="sm" onClick={() => setAdding(true)}>
+          <Plus aria-hidden="true" />
+          Add a part
+        </Button>
       </PageBar>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2.5 lg:px-4">
@@ -315,21 +305,19 @@ function Stock() {
           <table className="w-full border-separate border-spacing-0">
             <thead>
               <tr>
-                {signedIn && (
-                  <th className="sticky top-0 z-10 w-10 bg-card pl-3 max-sm:hidden shadow-[inset_0_-1px_0_var(--border)]">
-                    <Tick
-                      label="Tick every part on this page"
-                      checked={allTicked}
-                      some={!allTicked && rows.some((part) => ticked.has(part.id))}
-                      onChange={(on) =>
-                        tick(
-                          rows.map((part) => part.id),
-                          on,
-                        )
-                      }
-                    />
-                  </th>
-                )}
+                <th className="sticky top-0 z-10 w-10 bg-card pl-3 max-sm:hidden shadow-[inset_0_-1px_0_var(--border)]">
+                  <Tick
+                    label="Tick every part on this page"
+                    checked={allTicked}
+                    some={!allTicked && rows.some((part) => ticked.has(part.id))}
+                    onChange={(on) =>
+                      tick(
+                        rows.map((part) => part.id),
+                        on,
+                      )
+                    }
+                  />
+                </th>
                 <th
                   scope="col"
                   className="sticky top-0 z-10 w-9 bg-card pl-2 text-right sm:w-12 sm:px-3 text-[0.8125rem] font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]"
@@ -338,14 +326,12 @@ function Stock() {
                 </th>
                 {heading("name", "Part")}
                 {heading("category", "Category", "hidden md:table-cell")}
-                {signedIn && (
-                  <th
-                    scope="col"
-                    className="sticky top-0 z-10 hidden bg-card px-3 text-left text-[0.8125rem] font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)] xl:table-cell"
-                  >
-                    Shelf
-                  </th>
-                )}
+                <th
+                  scope="col"
+                  className="sticky top-0 z-10 hidden bg-card px-3 text-left text-[0.8125rem] font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)] xl:table-cell"
+                >
+                  Shelf
+                </th>
                 {heading("stock_qty", "In stock")}
                 {heading("price_paise", "Price", "text-right")}
                 <th className="sticky top-0 z-10 hidden w-10 bg-card shadow-[inset_0_-1px_0_var(--border)] sm:table-cell">
@@ -368,15 +354,13 @@ function Stock() {
                       (view.part === part.id || ticked.has(part.id)) && "[&>td]:bg-accent",
                     )}
                   >
-                    {signedIn && (
-                      <td className="pr-0! max-sm:hidden">
-                        <Tick
-                          label={`Tick ${part.name}`}
-                          checked={ticked.has(part.id)}
-                          onChange={(on) => tick([part.id], on)}
-                        />
-                      </td>
-                    )}
+                    <td className="pr-0! max-sm:hidden">
+                      <Tick
+                        label={`Tick ${part.name}`}
+                        checked={ticked.has(part.id)}
+                        onChange={(on) => tick([part.id], on)}
+                      />
+                    </td>
                     <td className="text-right text-muted-foreground tabular-nums max-sm:pr-0! max-sm:pl-2!">
                       {(page - 1) * size + index + 1}
                     </td>
@@ -396,11 +380,7 @@ function Stock() {
                       </button>
                     </td>
                     <td className="hidden text-muted-foreground md:table-cell">{label}</td>
-                    {signedIn && (
-                      <td className="hidden text-muted-foreground xl:table-cell">
-                        {part.location}
-                      </td>
-                    )}
+                    <td className="hidden text-muted-foreground xl:table-cell">{part.location}</td>
                     <td>
                       <span className="flex items-center gap-2">
                         <Cell
@@ -408,7 +388,6 @@ function Stock() {
                           label={`Stock of ${part.name}`}
                           value={part.stock_qty}
                           shown={String(part.stock_qty)}
-                          editable={signedIn}
                           className="-ml-2"
                           onSave={(stock_qty) => save(part, { stock_qty })}
                         />
@@ -425,7 +404,6 @@ function Stock() {
                         label={`Price of ${part.name} in rupees`}
                         value={part.price_paise / 100}
                         shown={rupees(part.price_paise)}
-                        editable={signedIn}
                         decimals
                         className="-mr-2 text-right"
                         min={1}
@@ -498,7 +476,6 @@ function Cell(props: {
   label: string;
   value: number;
   shown: string;
-  editable: boolean;
   decimals?: boolean;
   min?: number;
   className?: string;
@@ -506,7 +483,6 @@ function Cell(props: {
 }) {
   const [text, setText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!props.editable) return <span className="font-medium tabular-nums">{props.shown}</span>;
   if (text === null) {
     return (
       <button

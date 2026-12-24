@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Parts Desk: spare parts orders from chat", template: "%s | Parts Desk" },
+  title: { default: "Parts Desk", template: "%s | Parts Desk" },
   description:
     "Customers order bike parts by message in Tamil, Hindi or English. The shop checks and approves every order.",
   icons: { icon: "/icon.svg" },

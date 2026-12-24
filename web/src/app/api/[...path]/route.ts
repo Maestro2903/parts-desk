@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
-import { API_URL, backendHeaders, STAFF_COOKIE } from "@/lib/backend";
+import { API_URL, backendHeaders } from "@/lib/backend";
+import { STAFF_COOKIE } from "@/lib/site";
 
 // A sleeping backend can take about a minute to wake.
 export const maxDuration = 90;
@@ -8,17 +9,14 @@ export const maxDuration = 90;
 async function forward(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const headers = new Headers(backendHeaders(request));
-  for (const name of ["content-type", "x-chat-session", "authorization"]) {
+  for (const name of ["content-type", "x-chat-session", "x-hub-signature-256"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  let fromCookie = false;
-  if (url.pathname.startsWith("/api/staff/") && !headers.has("authorization")) {
+  const staff = url.pathname.startsWith("/api/staff/");
+  if (staff) {
     const password = (await cookies()).get(STAFF_COOKIE)?.value;
-    if (password) {
-      headers.set("authorization", `Bearer ${password}`);
-      fromCookie = true;
-    }
+    if (password) headers.set("authorization", `Bearer ${password}`);
   }
 
   try {
@@ -30,9 +28,9 @@ async function forward(request: Request): Promise<Response> {
       cache: "no-store",
       signal: AbortSignal.timeout(85_000),
     });
-    // An old password must not lock someone out of their own orders.
-    if (fromCookie && answer.status === 401) {
-      (await cookies()).set(STAFF_COOKIE, "", { path: "/api", maxAge: 0 });
+    // An old password is dropped, so the next page load asks for the new one.
+    if (staff && answer.status === 401) {
+      (await cookies()).set(STAFF_COOKIE, "", { path: "/", maxAge: 0 });
     }
     return new Response(answer.body, {
       status: answer.status,

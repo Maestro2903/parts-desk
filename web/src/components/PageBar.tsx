@@ -1,6 +1,6 @@
 "use client";
 
-import { LogIn, LogOut, MoreHorizontal, Moon, PanelLeft, Search } from "lucide-react";
+import { LogOut, MessageCircle, MoreHorizontal, Moon, PanelLeft, Search } from "lucide-react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import { toggleSidebar, useApp } from "@/components/AppShell";
@@ -15,11 +15,11 @@ import {
 
 /** The slim bar on top of every screen: where you are on the left, what you can do on the right. */
 export function PageBar(props: { title: string; note?: string; children?: React.ReactNode }) {
-  const { signedIn, account, openMenu } = useApp();
+  const { leave, openMenu } = useApp();
   const { resolvedTheme, setTheme } = useTheme();
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 lg:px-4">
-      <Link href="/" aria-label="Parts Desk home" className="mr-1 rounded-lg lg:hidden">
+      <Link href="/shop" aria-label="Orders" className="mr-1 rounded-lg lg:hidden">
         <Logo />
       </Link>
       <Button
@@ -57,9 +57,15 @@ export function PageBar(props: { title: string; note?: string; children?: React.
               <Moon aria-hidden="true" />
               Switch to {resolvedTheme === "dark" ? "light" : "dark"}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={account}>
-              {signedIn ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-              {signedIn ? "Sign out" : "Staff sign in"}
+            <DropdownMenuItem asChild>
+              <Link href="/shop/whatsapp">
+                <MessageCircle aria-hidden="true" />
+                WhatsApp
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={leave}>
+              <LogOut aria-hidden="true" />
+              Sign out
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

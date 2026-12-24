@@ -36,7 +36,7 @@ const compared = (now: number, before: number, days: number) => {
 };
 
 export function OverviewPage() {
-  const { scope, setWaiting } = useApp();
+  const { setWaiting } = useApp();
   const [range, setRange] = useState<Range>(14);
   const [data, setData] = useState<{ range: Range; found: Summary } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -52,11 +52,10 @@ export function OverviewPage() {
       old = true;
     };
   }, [range]);
-  // Wait to know who this is, so an old sign-in isn't reported as a failure.
-  useEffect(() => (scope ? load() : undefined), [scope, load]);
+  useEffect(load, [load]);
   useEffect(() => {
-    if (data && scope === "shop") setWaiting(data.found.totals.waiting);
-  }, [data, scope, setWaiting]);
+    if (data) setWaiting(data.found.totals.waiting);
+  }, [data, setWaiting]);
 
   return (
     <div className="flex h-full flex-col">
@@ -323,13 +322,11 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
               .
             </p>
           )}
-          {data.model && (
-            <p>
-              The AI read {data.model.calls} messages in the last {range} days for $
-              {data.model.cost_usd.toFixed(4)}, usually in{" "}
-              {(data.model.latency_ms / 1000).toFixed(1)} sec. {data.model.failed} failed.
-            </p>
-          )}
+          <p>
+            The AI read {data.model.calls} messages in the last {range} days for $
+            {data.model.cost_usd.toFixed(4)}, usually in {(data.model.latency_ms / 1000).toFixed(1)}{" "}
+            sec. {data.model.failed} failed.
+          </p>
         </div>
       </div>
     </main>

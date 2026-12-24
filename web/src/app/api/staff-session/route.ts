@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
-import { API_URL, backendHeaders, STAFF_COOKIE } from "@/lib/backend";
+import { API_URL, backendHeaders } from "@/lib/backend";
+import { STAFF_COOKIE } from "@/lib/site";
 
 // Signs staff in. The password lives in a cookie that page scripts can't read.
 export async function POST(request: Request) {
@@ -22,19 +23,24 @@ export async function POST(request: Request) {
     );
   }
   if (!answer.ok) {
-    return Response.json({ detail: "That password isn't right." }, { status: 401 });
+    const body = await answer.json().catch(() => null);
+    return Response.json(
+      { detail: body?.detail ?? "Couldn't sign in. Try again in a minute." },
+      { status: answer.status },
+    );
   }
   (await cookies()).set(STAFF_COOKIE, password, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    path: "/api",
+    // "lax", so a bookmark or a link from elsewhere still opens the shop signed in.
+    sameSite: "lax",
+    path: "/",
     maxAge: 7 * 24 * 3600,
   });
   return Response.json({ ok: true });
 }
 
 export async function DELETE() {
-  (await cookies()).set(STAFF_COOKIE, "", { path: "/api", maxAge: 0 });
+  (await cookies()).set(STAFF_COOKIE, "", { path: "/", maxAge: 0 });
   return Response.json({ ok: true });
 }

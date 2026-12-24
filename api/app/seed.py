@@ -127,7 +127,6 @@ def catalogue() -> list[dict]:
 
 
 STAFF_EMAIL = "demo.staff@example.com"
-VISITOR_EMAIL = "demo.visitor@example.com"
 
 
 def seed(conn: Connection) -> int:
@@ -135,9 +134,6 @@ def seed(conn: Connection) -> int:
     conn.execute(
         "INSERT INTO staff (name, email, role) VALUES ('Demo Staff', %s, 'owner') "
         "ON CONFLICT (email) DO NOTHING", (STAFF_EMAIL,))
-    conn.execute(
-        "INSERT INTO staff (name, email) VALUES ('Visitor trying the shop side', %s) "
-        "ON CONFLICT (email) DO NOTHING", (VISITOR_EMAIL,))
     added = 0
     for p in catalogue():
         row = conn.execute(

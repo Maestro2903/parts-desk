@@ -111,12 +111,10 @@ def model_use(conn: Connection, days: int) -> dict:
         (days,)).fetchone()
 
 
-def part_detail(conn: Connection, part_id, customer_id: str | None) -> dict | None:
-    """One part. A visitor sees only their own orders for it, and no staff changes."""
-    part = get_part(conn, part_id, staff=customer_id is None)
+def part_detail(conn: Connection, part_id) -> dict | None:
+    part = get_part(conn, part_id)
     if not part:
         return None
-    scope = {"p": part_id, "c": customer_id}
     return {
         "part": part,
         "fits": [r["name"] for r in conn.execute(
@@ -134,11 +132,10 @@ def part_detail(conn: Connection, part_id, customer_id: str | None) -> dict | No
             SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, l.qty, o.created_at
             FROM order_lines l JOIN orders o ON o.id = l.order_id
             JOIN customers c ON c.id = o.customer_id
-            WHERE l.part_id = %(p)s AND o.status IN ('awaiting_approval', 'confirmed', 'rejected',
-                                                     'cancelled')
-              AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
-            ORDER BY o.created_at DESC LIMIT 5""", scope).fetchall(),
-        "changes": [] if customer_id else conn.execute("""
+            WHERE l.part_id = %s AND o.status IN ('awaiting_approval', 'confirmed', 'rejected',
+                                                  'cancelled')
+            ORDER BY o.created_at DESC LIMIT 5""", (part_id,)).fetchall(),
+        "changes": conn.execute("""
             SELECT h.id, h.field, h.old_value, h.new_value, h.reason, h.note, h.created_at,
                    coalesce(s.name, 'Parts Desk') AS actor, h.order_id::text, o.order_no
             FROM part_changes h LEFT JOIN staff s ON s.id = h.staff_id

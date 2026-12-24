@@ -1,6 +1,8 @@
 """Receive a message once, process it once, and store the replies."""
 
 import logging
+import threading
+import time
 from uuid import UUID
 
 from psycopg import Connection
@@ -13,6 +15,7 @@ from .extract import Extractor, Usage, rule_extract
 from .graph import GRAPH, Context
 from .matching import Embedder
 from .replies import order_confirmed, say
+from .whatsapp import SendFailed, WhatsApp
 
 log = logging.getLogger("parts_desk")
 MAX_ATTEMPTS = 3
@@ -24,22 +27,31 @@ class LimitReached(Exception):
 
 class Desk:
     def __init__(self, pool: ConnectionPool, settings: Settings, extract: Extractor,
-                 embed: Embedder | None = None):
+                 embed: Embedder | None = None, whatsapp: WhatsApp | None = None):
         self.pool, self.settings, self.extract, self.embed = pool, settings, extract, embed
+        self.whatsapp = whatsapp or WhatsApp(settings)
+        self.sending = threading.Lock()
 
     # Receiving
 
     def customer(self, channel: str, external_id: str, name: str) -> dict:
         with self.pool.connection() as conn:
             conn.execute(
-                "INSERT INTO customers (channel, external_id, name) VALUES (%s, %s, %s) "
-                "ON CONFLICT (channel, external_id) DO NOTHING", (channel, external_id, name))
+                "INSERT INTO customers (channel, external_id, name, is_fake) "
+                "VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (channel, external_id) DO NOTHING",
+                (channel, external_id, name, channel == "web"))
             return conn.execute(
                 "SELECT * FROM customers WHERE channel = %s AND external_id = %s",
                 (channel, external_id)).fetchone()
 
     def receive(self, customer: dict, external_id: str, text: str) -> UUID:
-        """Save the message, or find the one already saved under this ID, then process it."""
+        message_id = self.save(customer, external_id, text)
+        self.process(message_id)
+        return message_id
+
+    def save(self, customer: dict, external_id: str, text: str, kind: str = "text") -> UUID:
+        """Save the message, or find the one already saved under this ID."""
         with self.pool.connection() as conn:
             known = self._find(conn, customer, external_id)
             if not known:
@@ -47,13 +59,12 @@ class Desk:
                 conn.execute("""
                     INSERT INTO messages (channel, external_id, customer_id, direction, kind,
                                           body, status)
-                    VALUES (%s, %s, %s, 'in', 'text', %s, 'received')
+                    VALUES (%s, %s, %s, 'in', %s, %s, 'received')
                     ON CONFLICT (channel, external_id) DO NOTHING""",
-                    (customer["channel"], external_id, customer["id"], text))
+                    (customer["channel"], external_id, customer["id"], kind, text))
                 known = self._find(conn, customer, external_id)
         if not known:
             raise ValueError("That message ID belongs to another customer.")
-        self.process(known["id"])
         return known["id"]
 
     @staticmethod
@@ -92,10 +103,13 @@ class Desk:
                     return
                 customer = conn.execute("SELECT * FROM customers WHERE id = %s",
                                         (owner,)).fetchone()
-                result = GRAPH.invoke(
-                    {"message": message, "customer": customer},
-                    context=Context(conn, self._extractor(conn), self.embed,
-                                    lambda usage: self._record(message_id, usage)))
+                if message["kind"] == "text":
+                    result = GRAPH.invoke(
+                        {"message": message, "customer": customer},
+                        context=Context(conn, self._extractor(conn), self.embed,
+                                        lambda usage: self._record(message_id, usage)))
+                else:
+                    result = {"reply": say("text_only", customer["language"])}
                 order_id = result.get("order_id")
                 self._send(conn, customer, f"reply:{message_id}", result.get("reply_kind", "text"),
                            result["reply"], order_id, result.get("options", []))
@@ -104,11 +118,17 @@ class Desk:
         except Exception as error:
             log.exception("message %s failed", message_id)
             with self.pool.connection() as conn:
-                conn.execute("""
+                row = conn.execute("""
                     UPDATE messages SET attempts = attempts + 1, error = %s,
                         status = CASE WHEN attempts + 1 >= %s THEN 'failed' ELSE 'received' END
-                    WHERE id = %s AND status = 'received'""",
-                    (type(error).__name__, MAX_ATTEMPTS, message_id))
+                    WHERE id = %s AND status = 'received' RETURNING status, channel, customer_id""",
+                    (type(error).__name__, MAX_ATTEMPTS, message_id)).fetchone()
+                # The web chat shows the failure itself. On WhatsApp, silence looks like an answer.
+                if row and row["status"] == "failed" and row["channel"] == "whatsapp":
+                    customer = conn.execute("SELECT * FROM customers WHERE id = %s",
+                                            (row["customer_id"],)).fetchone()
+                    self._send(conn, customer, f"reply:{message_id}", "text",
+                               say("trouble", customer["language"]))
             raise
 
     def retry_unfinished(self) -> int:
@@ -159,6 +179,58 @@ class Desk:
         customer = conn.execute("SELECT * FROM customers WHERE id = %s",
                                 (order["customer_id"],)).fetchone()
         self._send(conn, customer, f"{order['status']}:{order['id']}", kind, body, order["id"])
+
+    # WhatsApp
+
+    def answer(self, message_ids: list) -> None:
+        """Runs after Meta has its reply. Everything is already saved, so it can safely retry."""
+        for wait in (0, 3, 15):
+            time.sleep(wait)
+            left = []
+            for message_id in message_ids:
+                try:
+                    self.process(message_id)
+                except Exception:  # already logged and counted on the message
+                    left.append(message_id)
+            message_ids = left
+            if self.deliver() and not left:
+                return
+
+    def deliver(self) -> bool:
+        """Send waiting WhatsApp replies in order. False if some should be tried again."""
+        if self.whatsapp.missing:
+            return True
+        held: list = []  # customers whose earlier reply is stuck, so later ones must wait
+        with self.sending:
+            while True:
+                with self.pool.connection() as conn:
+                    row = conn.execute("""
+                        SELECT m.id, m.body, m.options, m.attempts, m.customer_id,
+                               c.external_id AS sender, c.language
+                        FROM messages m JOIN customers c ON c.id = m.customer_id
+                        WHERE m.status = 'queued' AND m.channel = 'whatsapp'
+                          AND NOT m.customer_id = ANY(%s)
+                        ORDER BY m.seq LIMIT 1 FOR UPDATE OF m SKIP LOCKED""", (held,)).fetchone()
+                    if not row:
+                        return not held
+                    try:
+                        sent = self.whatsapp.send(row["sender"], row, row["language"])
+                    except SendFailed as error:
+                        final = error.final or row["attempts"] + 1 >= MAX_ATTEMPTS
+                        log.warning("reply %s not sent: %s", row["id"], error)
+                        conn.execute("UPDATE messages SET status = %s, attempts = attempts + 1, "
+                                     "error = %s WHERE id = %s",
+                                     ("failed" if final else "queued", error.reason, row["id"]))
+                        if not final:
+                            held.append(row["customer_id"])
+                    else:
+                        conn.execute("UPDATE messages SET status = 'sent', provider_id = %s, "
+                                     "error = NULL WHERE id = %s", (sent, row["id"]))
+
+    def not_delivered(self, provider_id: str, reason: str) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("UPDATE messages SET status = 'failed', error = %s "
+                         "WHERE provider_id = %s AND direction = 'out'", (reason, provider_id))
 
     # Staff
 

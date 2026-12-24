@@ -44,6 +44,8 @@ export const blockerFor = (order: ShopOrder) => {
 };
 
 export function OrderSheet(props: {
+  /** Why the newest reply about this order never arrived, if it didn't. */
+  undelivered: string | null;
   order: ShopOrder;
   parts: Part[];
   busy: boolean;
@@ -231,10 +233,13 @@ export function OrderSheet(props: {
             aria-live="polite"
             className={cn(
               "min-w-40 flex-1 text-[0.8125rem] leading-snug text-muted-foreground",
-              props.error && "text-destructive",
+              (props.error || props.undelivered) && "text-destructive",
             )}
           >
             {props.error ??
+              (props.undelivered && !open
+                ? `The customer hasn't been told. ${props.undelivered} Call them instead.`
+                : null) ??
               (open
                 ? (blocker ?? `The customer is told in ${LANGUAGE[order.language]}.`)
                 : order.status === "confirmed"
