@@ -21,7 +21,7 @@ async function forward(request: Request): Promise<Response> {
     const answer = await fetch(new URL(url.pathname + url.search, API_URL), {
       method: request.method,
       headers,
-      body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+      body: ["GET", "DELETE"].includes(request.method) ? undefined : await request.arrayBuffer(),
       redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(85_000),
@@ -41,4 +41,4 @@ async function forward(request: Request): Promise<Response> {
   }
 }
 
-export { forward as GET, forward as POST, forward as PUT, forward as PATCH };
+export { forward as GET, forward as POST, forward as PUT, forward as PATCH, forward as DELETE };

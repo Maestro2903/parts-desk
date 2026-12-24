@@ -35,14 +35,22 @@ approver, one question per order, and no negative stock.
 
 - `/` shows how a message becomes an order.
 - `/chat` is the customer's side. The order appears in the chat as a bill and turns yellow once the shop confirms it.
-- `/shop` is where orders are checked, corrected and approved. `/shop/overview` has sales, best sellers and low
-  stock. `/shop/stock` is where staff change prices and counts.
+- `/shop` is where orders are checked, corrected and approved, 20 to a page.
+- `/shop/overview` has sales, best sellers and low stock for 7, 14 or 30 days, compared with the days before.
+- `/shop/stock` lists every part with search, filters, sorting, pages and a spreadsheet download. Opening a part
+  shows its orders, the names customers use for it, and who changed its price or count.
 
-Staff sign in with `STAFF_API_TOKEN` and see every order. A visitor who hasn't signed in sees only the orders from
-their own chat, can't edit stock, and gets shop totals with no customer details. Demo stock refills a day after it
-was last sold.
+All of these share one frame (`web/src/components/AppShell.tsx`), so the sidebar stays put between them.
 
-Shortcuts on `/shop`: arrows or J/K to move, Cmd+Enter to approve, D to decline, / to search, Cmd+K to go anywhere.
+Staff sign in with `STAFF_API_TOKEN`. They see every order, and can add parts, change prices and counts, and teach
+the matcher new names. A visitor who hasn't signed in sees only the orders from their own chat, can't edit stock, and
+gets shop totals with no customer details. Demo stock refills a day after it was last sold, back to the last count
+staff set.
+
+The overview starts with 84 made-up past orders. Set `SAMPLE_HISTORY=false` before the first start to leave them out.
+
+Shortcuts: Cmd+K to go anywhere, Cmd+B to shrink the sidebar. On `/shop`, arrows or J/K to move, Cmd+Enter to approve,
+D to decline, / to search.
 
 ## Run it
 

@@ -2,15 +2,16 @@
 
 import { cn } from "cn";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { useApp } from "@/components/AppShell";
+import { PageBar } from "@/components/PageBar";
 import { CATEGORIES } from "@/components/categories";
 import { LANGUAGE } from "@/components/shop/OrderSheet";
-import { useShop } from "@/components/shop/ShopShell";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadSummary, rupees, type Summary } from "@/lib/api";
+import { loadSummary, rupees, type Range, type Summary } from "@/lib/api";
 
 const dayName = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -26,45 +27,87 @@ const duration = (seconds: number | null) => {
   return `${(seconds / 3600).toFixed(1)} hours`;
 };
 
-export function OverviewPage() {
-  const { setWaiting, scope } = useShop();
-  const [data, setData] = useState<Summary | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [measure, setMeasure] = useState<"value" | "orders">("value");
+/** How this period compares with the one before it, in words. */
+const compared = (now: number, before: number, days: number) => {
+  if (!before) return `nothing in the ${days} days before`;
+  const change = Math.round((now / before - 1) * 100);
+  if (!change) return `same as the ${days} days before`;
+  return `${Math.abs(change)}% ${change > 0 ? "more" : "less"} than the ${days} days before`;
+};
 
-  const load = () => {
+export function OverviewPage() {
+  const { scope, setWaiting } = useApp();
+  const [range, setRange] = useState<Range>(14);
+  const [data, setData] = useState<{ range: Range; found: Summary } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(() => {
+    let old = false;
     setFailed(false);
-    loadSummary().then(setData, () => setFailed(true));
-  };
-  useEffect(load, []);
+    loadSummary(range).then(
+      (found) => !old && setData({ range, found }),
+      () => !old && setFailed(true),
+    );
+    return () => {
+      old = true;
+    };
+  }, [range]);
+  // Wait to know who this is, so an old sign-in isn't reported as a failure.
+  useEffect(() => (scope ? load() : undefined), [scope, load]);
   useEffect(() => {
-    if (data && scope === "shop") setWaiting(data.totals.waiting);
+    if (data && scope === "shop") setWaiting(data.found.totals.waiting);
   }, [data, scope, setWaiting]);
 
-  if (failed) {
-    return (
-      <div role="alert" className="flex h-full flex-col items-center justify-center gap-4 p-6">
-        <p>The figures didn't load.</p>
-        <Button variant="outline" onClick={load}>
-          Try again
-        </Button>
-      </div>
-    );
-  }
-  if (!data) {
-    return (
-      <div
-        role="status"
-        aria-label="Loading figures"
-        className="mx-auto max-w-5xl space-y-6 p-5 sm:p-8"
-      >
-        <Skeleton className="h-8 w-40" />
-        <Skeleton className="h-96 rounded-2xl" />
-        <Skeleton className="h-56 rounded-2xl" />
-      </div>
-    );
-  }
+  return (
+    <div className="flex h-full flex-col">
+      <PageBar title="Overview">
+        <div role="group" aria-label="Days to show" className="flex rounded-lg bg-muted p-0.5">
+          {([7, 14, 30] as const).map((days) => (
+            <button
+              key={days}
+              type="button"
+              aria-label={`${days} days`}
+              aria-pressed={range === days}
+              onClick={() => setRange(days)}
+              className={cn(
+                "h-7 rounded-md px-2.5 text-[0.8125rem] font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                range === days && "bg-card text-foreground shadow-control",
+              )}
+            >
+              {days}
+              <span className="max-sm:hidden"> days</span>
+              <span className="sm:hidden" aria-hidden="true">
+                d
+              </span>
+            </button>
+          ))}
+        </div>
+      </PageBar>
+      {failed ? (
+        <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
+          <p>The figures didn't load.</p>
+          <Button variant="outline" onClick={load}>
+            Try again
+          </Button>
+        </div>
+      ) : !data ? (
+        <div
+          role="status"
+          aria-label="Loading figures"
+          className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6"
+        >
+          <Skeleton className="h-96 rounded-2xl" />
+          <Skeleton className="h-56 rounded-2xl" />
+        </div>
+      ) : (
+        <Figures data={data.found} range={data.range} />
+      )}
+    </div>
+  );
+}
 
+function Figures({ data, range }: { data: Summary; range: Range }) {
+  const [measure, setMeasure] = useState<"value" | "orders">("value");
   const { totals } = data;
   const days = data.days.map((day) => ({
     name: dayName.format(new Date(day.day)),
@@ -81,27 +124,22 @@ export function OverviewPage() {
   const metrics = [
     {
       id: "value" as const,
-      label: "Sales, 7 days",
-      value: rupees(totals.value_7d),
-      note: `${rupees(totals.value_prev_7d)} the 7 days before`,
+      label: "Sales",
+      value: rupees(totals.value_paise),
+      note: compared(totals.value_paise, totals.value_before_paise, range),
     },
     {
       id: "orders" as const,
-      label: "Confirmed, 7 days",
-      value: String(totals.confirmed_7d),
-      note: "approved by the shop",
+      label: "Confirmed orders",
+      value: String(totals.confirmed),
+      note: compared(totals.confirmed, totals.confirmed_before, range),
     },
   ];
 
   return (
-    <main className="scrollbar-thin h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl p-5 sm:p-8">
-        <h1 className="text-2xl leading-tight font-semibold">Overview</h1>
-
-        <section
-          aria-label="Sales and orders"
-          className="mt-6 overflow-hidden rounded-2xl shadow-card"
-        >
+    <main className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-5xl p-4 sm:p-6">
+        <section aria-label="Sales and orders" className="overflow-hidden rounded-2xl shadow-card">
           <div className="grid grid-cols-2 border-b md:grid-cols-4 md:divide-x">
             {metrics.map((metric) => (
               <button
@@ -203,15 +241,20 @@ export function OverviewPage() {
 
         <div className="mt-5 grid gap-5 md:grid-cols-2">
           <section className="rounded-2xl p-5 shadow-card">
-            <h2 className="font-medium">Best sellers, last 30 days</h2>
+            <h2 className="font-medium">Best sellers</h2>
             {data.top_parts.length === 0 ? (
               <p className="mt-3 text-muted-foreground">Confirmed orders will show up here.</p>
             ) : (
               <ul className="mt-4 space-y-3.5">
                 {data.top_parts.map((part) => (
-                  <li key={part.name}>
+                  <li key={part.id}>
                     <p className="flex justify-between gap-4">
-                      <span className="truncate">{part.name}</span>
+                      <Link
+                        href={`/shop/stock?part=${part.id}`}
+                        className="truncate rounded outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {part.name}
+                      </Link>
                       <span className="shrink-0 font-medium tabular-nums">{part.qty} sold</span>
                     </p>
                     <span
@@ -228,7 +271,7 @@ export function OverviewPage() {
             <div className="flex items-baseline justify-between">
               <h2 className="font-medium">Running low</h2>
               <Link
-                href="/shop/stock?low=1"
+                href="/shop/stock?level=low"
                 className="text-[0.8125rem] font-medium text-brand underline-offset-4 hover:underline"
               >
                 See all
@@ -243,7 +286,12 @@ export function OverviewPage() {
                   return (
                     <li key={part.id} className="flex items-center gap-3 py-2">
                       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{part.name}</span>
+                      <Link
+                        href={`/shop/stock?part=${part.id}`}
+                        className="min-w-0 flex-1 truncate rounded outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {part.name}
+                      </Link>
                       <span
                         className={cn(
                           "shrink-0 font-medium tabular-nums",
@@ -260,7 +308,10 @@ export function OverviewPage() {
           </section>
         </div>
 
-        <div className="mt-6 space-y-1 text-[0.8125rem] text-muted-foreground tabular-nums">
+        <div className="mt-5 space-y-1 text-[0.8125rem] text-muted-foreground tabular-nums">
+          {data.has_samples && (
+            <p>Older orders are made-up samples, added so this page has something to show.</p>
+          )}
           {written > 0 && (
             <p>
               Customers wrote in{" "}
@@ -274,7 +325,7 @@ export function OverviewPage() {
           )}
           {data.model && (
             <p>
-              The AI read {data.model.calls} messages in the last 7 days for $
+              The AI read {data.model.calls} messages in the last {range} days for $
               {data.model.cost_usd.toFixed(4)}, usually in{" "}
               {(data.model.latency_ms / 1000).toFixed(1)} sec. {data.model.failed} failed.
             </p>

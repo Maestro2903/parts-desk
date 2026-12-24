@@ -6,7 +6,9 @@ import {
   MessageCircle,
   Moon,
   Package,
+  PanelLeft,
 } from "lucide-react";
+import { toggleSidebar } from "@/components/AppShell";
 import { useTheme } from "next-themes";
 import { CATEGORIES } from "@/components/categories";
 import {
@@ -16,6 +18,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandShortcut,
 } from "@/components/ui/command";
 import { rupees, type Part } from "@/lib/api";
 
@@ -70,6 +73,15 @@ export function CommandMenu(props: {
             <Moon aria-hidden="true" />
             Switch to {resolvedTheme === "dark" ? "light" : "dark"}
           </CommandItem>
+          <CommandItem
+            value="Show hide sidebar labels"
+            onSelect={run(toggleSidebar)}
+            className="max-lg:hidden"
+          >
+            <PanelLeft aria-hidden="true" />
+            Show or hide the sidebar labels
+            <CommandShortcut className="tracking-normal">⌘B</CommandShortcut>
+          </CommandItem>
           <CommandItem value="Staff sign in sign out" onSelect={run(props.onAccount)}>
             {props.signedIn ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
             {props.signedIn ? "Sign out" : "Staff sign in"}
@@ -82,7 +94,7 @@ export function CommandMenu(props: {
               <CommandItem
                 key={part.id}
                 value={`${part.name} ${part.sku}`}
-                onSelect={run(() => props.go(`/shop/stock?part=${encodeURIComponent(part.name)}`))}
+                onSelect={run(() => props.go(`/shop/stock?part=${part.id}`))}
               >
                 <Icon aria-hidden="true" />
                 {part.name}

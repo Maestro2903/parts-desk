@@ -5,13 +5,15 @@ import { ArrowLeft, MessagesSquare } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppShell";
 import { SearchBox } from "@/components/Catalogue";
+import { PageBar } from "@/components/PageBar";
+import { Pager } from "@/components/Pager";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
-import { useShop } from "@/components/shop/ShopShell";
 import { SidePanel } from "@/components/shop/SidePanel";
 import { Status } from "@/components/shop/Status";
+import { Welcome } from "@/components/shop/Welcome";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ApiError,
@@ -41,10 +43,54 @@ export type Opened = { order: ShopOrder; messages: ShopMessage[]; events: OrderE
 const says = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
 
+const SIZE = 20;
+
 export function OrdersPage() {
-  const { parts, reloadParts, setWaiting } = useShop();
+  const { scope, failed, retry } = useApp();
+  return (
+    <div className="flex h-full flex-col">
+      <PageBar title="Orders" note={scope === "own" ? "Only your own demo orders" : undefined}>
+        <Button asChild variant="outline" size="sm" className="max-sm:hidden">
+          <Link href="/chat">New order by chat</Link>
+        </Button>
+      </PageBar>
+      {failed ? (
+        <div
+          role="alert"
+          className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center"
+        >
+          <p>{failed}</p>
+          <Button variant="outline" onClick={() => void retry()}>
+            Try again
+          </Button>
+        </div>
+      ) : scope === null ? (
+        <div
+          role="status"
+          aria-label="Loading the shop"
+          className="grid flex-1 gap-6 p-4 lg:grid-cols-[17rem_1fr]"
+        >
+          <div className="space-y-3">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-18" />
+            ))}
+          </div>
+          <Skeleton className="hidden h-80 lg:block" />
+        </div>
+      ) : scope === "none" ? (
+        <Welcome />
+      ) : (
+        <OrdersDesk />
+      )}
+    </div>
+  );
+}
+
+function OrdersDesk() {
+  const { parts, reloadParts, setWaiting } = useApp();
   const [tab, setTab] = useState<OrderStatus>("awaiting_approval");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -57,7 +103,7 @@ export function OrdersPage() {
   const wanted = useRef<string | null>(null);
   const working = useRef(false);
   const asked = useRef(0);
-  const known = useRef<Set<string> | null>(null);
+  const newest = useRef<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
   const open = useCallback(async (id: string | null) => {
@@ -81,18 +127,25 @@ export function OrdersPage() {
   }, []);
 
   const refresh = useCallback(
-    async (status: OrderStatus, text: string) => {
+    async (status: OrderStatus, text: string, at: number) => {
       const turn = ++asked.current;
       try {
-        const found = await loadQueue(status, text);
+        let found = await loadQueue(status, text, at, SIZE);
+        // Approving the last order on the last page leaves that page empty.
+        if (!found.orders.length && at > 1) {
+          at -= 1;
+          found = await loadQueue(status, text, at, SIZE);
+        }
         if (turn !== asked.current) return null;
+        setPage(at);
         setQueue(found);
         setQueueError(null);
         setWaiting(found.counts.awaiting_approval ?? 0);
-        if (status === "awaiting_approval" && !text) {
-          const before = known.current;
-          const fresh = before ? found.orders.filter((order) => !before.has(order.id)) : [];
-          known.current = new Set([...(before ?? []), ...found.orders.map((order) => order.id)]);
+        if (status === "awaiting_approval" && !text && at === 1) {
+          const seen = newest.current;
+          const fresh = seen ? found.orders.filter((order) => order.created_at > seen) : [];
+          newest.current = found.orders[0]?.created_at ?? seen ?? new Date().toISOString();
+          if (seen && newest.current < seen) newest.current = seen;
           if (fresh[0]) {
             toast(`New order from ${fresh[0].customer_name}`, {
               description: rupees(fresh[0].total_paise),
@@ -123,7 +176,7 @@ export function OrdersPage() {
       const status = found?.order.status ?? "awaiting_approval";
       setTab(status);
       if (found) setPane("order");
-      const list = await refresh(status, "");
+      const list = await refresh(status, "", 1);
       if (!found && list) void open(list.orders[0]?.id ?? null);
     })();
   }, [open, refresh]);
@@ -132,7 +185,7 @@ export function OrdersPage() {
   const typed = useRef(false);
   useEffect(() => {
     if (!typed.current) return;
-    const timer = setTimeout(() => void refresh(tab, search), 200);
+    const timer = setTimeout(() => void refresh(tab, search, 1), 200);
     return () => clearTimeout(timer);
   }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -144,7 +197,7 @@ export function OrdersPage() {
     };
     const timer = setInterval(() => {
       if (document.hidden || working.current || Date.now() - active > 10 * 60_000) return;
-      void refresh(tab, search);
+      void refresh(tab, search, page);
     }, 10_000);
     window.addEventListener("pointermove", touch);
     window.addEventListener("keydown", touch);
@@ -153,12 +206,12 @@ export function OrdersPage() {
       window.removeEventListener("pointermove", touch);
       window.removeEventListener("keydown", touch);
     };
-  }, [tab, search, refresh]);
+  }, [tab, search, page, refresh]);
 
   const switchTab = async (id: OrderStatus) => {
     setTab(id);
     setQueue((now) => now && { ...now, orders: [] });
-    const found = await refresh(id, search);
+    const found = await refresh(id, search, 1);
     if (found) void open(found.orders[0]?.id ?? null);
   };
 
@@ -189,8 +242,13 @@ export function OrdersPage() {
     } finally {
       working.current = false;
       setBusy(false);
-      void refresh(tab, search);
+      void refresh(tab, search, page);
     }
+  };
+
+  const turnTo = async (to: number) => {
+    const found = await refresh(tab, search, to);
+    if (found) void open(found.orders[0]?.id ?? null);
   };
 
   const orders = queue?.orders ?? [];
@@ -232,7 +290,7 @@ export function OrdersPage() {
   }, [selected]);
 
   return (
-    <div className="h-full lg:grid lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)_21rem]">
+    <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)_21rem]">
       <section
         aria-label="Orders"
         className={cn(
@@ -241,7 +299,6 @@ export function OrdersPage() {
         )}
       >
         <div className="shrink-0 px-3 pt-3">
-          <h1 className="sr-only">Orders</h1>
           <SearchBox
             inputRef={searchInput}
             value={search}
@@ -284,7 +341,7 @@ export function OrdersPage() {
           {queueError ? (
             <div className="space-y-3 p-4" role="alert">
               <p>{queueError}</p>
-              <Button variant="outline" onClick={() => void refresh(tab, search)}>
+              <Button variant="outline" onClick={() => void refresh(tab, search, page)}>
                 Try again
               </Button>
             </div>
@@ -330,7 +387,12 @@ export function OrdersPage() {
                       selected === order.id && "bg-accent shadow-[inset_0_0_0_1px_var(--edge)]",
                     )}
                   >
-                    <span className="truncate font-medium">{order.customer_name}</span>
+                    <span className="truncate font-medium">
+                      {order.customer_name}
+                      <span className="ml-1.5 text-[0.8125rem] font-normal text-muted-foreground tabular-nums">
+                        {order.order_no}
+                      </span>
+                    </span>
                     <span className="text-right text-[0.8125rem] text-muted-foreground tabular-nums">
                       {when(order.created_at)}
                     </span>
@@ -351,12 +413,16 @@ export function OrdersPage() {
             </ul>
           )}
         </div>
-        <p className="hidden shrink-0 items-center gap-1.5 border-t px-4 py-2.5 text-xs text-muted-foreground lg:flex">
-          <Kbd>↑</Kbd>
-          <Kbd>↓</Kbd> move
-          <Kbd className="ml-2">⌘↵</Kbd> approve
-          <Kbd className="ml-2">D</Kbd> decline
-        </p>
+        {queue && queue.total > 0 && (
+          <Pager
+            compact
+            what="orders"
+            page={page}
+            size={SIZE}
+            total={queue.total}
+            onPage={(to) => void turnTo(to)}
+          />
+        )}
       </section>
 
       <main className={cn("h-full min-h-0 flex-col lg:flex", pane === "queue" ? "hidden" : "flex")}>

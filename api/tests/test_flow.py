@@ -335,7 +335,7 @@ def test_summary_counts_and_hides_model_cost_from_visitors(client, chat, order_o
     [order] = order_of(chat)
     approve(client, order)
     after = client.get("/api/staff/summary", headers=STAFF).json()
-    assert after["totals"]["value_7d"] == before["value_7d"] + order["total_paise"]
+    assert after["totals"]["value_paise"] == before["value_paise"] + order["total_paise"]
     assert len(after["days"]) == 14 and after["days"][-1]["confirmed"] >= 1
     assert after["model"] is not None
     assert client.get("/api/staff/summary", headers=chat.headers).json()["model"] is None
@@ -348,3 +348,77 @@ def test_only_staff_can_change_stock_and_price(client, chat, db):
     assert client.patch(path, json={"stock_qty": -1}, headers=STAFF).status_code == 422
     saved = client.patch(path, json={"stock_qty": 7}, headers=STAFF).json()
     assert saved["stock_qty"] == 7 and saved["price_paise"] == 22000
+
+
+def test_order_pages_cover_everything_once(client, chat):
+    for _ in range(5):
+        chat.send("activa air filter 1")
+
+    def page(n):
+        return client.get("/api/staff/orders", headers=chat.headers,
+                          params={"page": n, "size": 2}).json()
+    pages = [page(n) for n in (1, 2, 3)]
+    assert [len(p["orders"]) for p in pages] == [2, 2, 1]
+    assert {p["total"] for p in pages} == {5}
+    assert len({o["id"] for p in pages for o in p["orders"]}) == 5
+
+
+def test_part_changes_are_recorded_and_survive_a_refill(client, chat, db):
+    part = db.execute("SELECT id::text FROM parts WHERE sku = 'CLT-500'").fetchone() or db.execute(
+        "SELECT id::text FROM parts WHERE name ILIKE 'coolant%'").fetchone()
+    path = f"/api/staff/parts/{part['id']}"
+    client.patch(path, json={"stock_qty": 2, "price_paise": 19900}, headers=STAFF)
+    client.patch(path, json={"stock_qty": 2}, headers=STAFF)
+    changes = client.get(path, headers=STAFF).json()["changes"]
+    assert [(c["field"], c["new_value"], c["actor"]) for c in changes] == [
+        ("price_paise", 19900, "Demo Staff"), ("stock_qty", 2, "Demo Staff")]
+    assert client.get(path, headers=chat.headers).json()["changes"] == []
+    db.execute("UPDATE parts SET updated_at = now() - interval '2 days' WHERE id = %s",
+               (part["id"],))
+    client.post("/api/chat/session")
+    assert client.get(path, headers=STAFF).json()["part"]["stock_qty"] == 2
+
+
+def test_a_new_part_can_be_ordered_by_its_local_name(client, chat, order_of):
+    new = {"name": "Mud Flap", "category": "body", "price_paise": 15000, "stock_qty": 9,
+           "vehicle": "Activa 6G", "names": ["சேறு தடுப்பு"]}
+    assert client.post("/api/staff/parts", json=new, headers=chat.headers).status_code == 403
+    part = client.post("/api/staff/parts", json=new, headers=STAFF).json()
+    assert part["name"] == "Mud Flap - Honda Activa 6G" and part["sku"] == "BDY-101"
+    assert client.post("/api/staff/parts", json=new, headers=STAFF).status_code == 409
+    chat.send("ஆக்டிவா சேறு தடுப்பு 2")
+    [order] = order_of(chat)
+    assert order["total_paise"] == 30000
+    path = f"/api/staff/parts/{part['id']}/names"
+    names = client.post(path, json={"name": "Splash Guard"}, headers=STAFF).json()["names"]
+    assert [n["alias"] for n in names] == ["mud flap", "சேறு தடுப்பு", "splash guard"]
+    for name in names[:2]:
+        assert client.delete(f"{path}/{name['id']}", headers=STAFF).status_code == 200
+    assert client.delete(f"{path}/{names[2]['id']}", headers=STAFF).status_code == 409
+
+
+def test_sample_orders_are_added_once_and_leave_stock_alone(database_url, client):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from app.samples import add_samples
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        stock = "SELECT sum(stock_qty) AS n FROM parts"
+        before = conn.execute(stock).fetchone()
+        assert add_samples(conn) == 84 and add_samples(conn) == 0
+        assert conn.execute(stock).fetchone() == before
+        wrong = conn.execute("""SELECT count(*) AS n FROM orders o WHERE total_paise <> (
+            SELECT sum(line_total_paise) FROM order_lines WHERE order_id = o.id)
+            AND o.status = 'confirmed'""").fetchone()
+        assert wrong["n"] == 0
+        conn.rollback()
+
+
+def test_overview_covers_the_days_asked_for_without_signing_in(client):
+    for days in (7, 14, 30):
+        found = client.get("/api/staff/summary", params={"days": days}).json()
+        assert len(found["days"]) == days and found["model"] is None
+    part = client.get("/api/parts").json()["parts"][0]
+    seen = client.get(f"/api/staff/parts/{part['id']}").json()
+    assert seen["orders"] == [] and seen["changes"] == []
+    assert client.get("/api/staff/orders").status_code == 401

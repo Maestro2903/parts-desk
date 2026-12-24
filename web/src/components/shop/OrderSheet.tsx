@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Kbd } from "@/components/ui/kbd";
 import { rupees, when, type LineEdit, type Part, type ShopLine, type ShopOrder } from "@/lib/api";
 
 export const LANGUAGE = { en: "English", ta: "Tamil", hi: "Hindi" };
@@ -238,6 +239,7 @@ export function OrderSheet(props: {
                 className="h-10"
               >
                 Decline
+                <Kbd className="max-lg:hidden">D</Kbd>
               </Button>
               <Button
                 disabled={busy || blocker !== null}
@@ -245,6 +247,9 @@ export function OrderSheet(props: {
                 className="h-10 flex-1 px-5 tabular-nums sm:flex-none"
               >
                 Approve {rupees(order.total_paise)}
+                <Kbd className="bg-primary-foreground/15 text-primary-foreground max-lg:hidden">
+                  ⌘↵
+                </Kbd>
               </Button>
             </div>
           ) : (

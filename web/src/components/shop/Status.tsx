@@ -23,3 +23,21 @@ export function Status(props: { status: OrderStatus; look?: boolean; plain?: boo
     </span>
   );
 }
+
+export function StockLevel({ qty, className }: { qty: number; className?: string }) {
+  if (qty > 3) return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap shadow-control",
+        className,
+      )}
+    >
+      <span
+        className={cn("size-2 rounded-[3px]", qty ? "bg-[#e29a1f]" : "bg-[#d5453b]")}
+        aria-hidden="true"
+      />
+      {qty ? "Low" : "Out"}
+    </span>
+  );
+}

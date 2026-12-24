@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     cf_account_id: str = ""
     cf_ai_token: str = ""
 
+    # Fill the demo with made-up past orders. Turn this off for a real shop.
+    sample_history: bool = True
+
     # The demo link is public, so every limit below protects the bill.
     messages_per_minute: int = 10
     messages_per_day: int = 60

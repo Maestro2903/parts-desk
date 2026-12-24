@@ -156,7 +156,7 @@ def seed(conn: Connection) -> int:
                 [(row["id"], make, model) for make, model in p["fitments"]])
     with conn.cursor() as cur:
         cur.executemany("UPDATE parts SET demo_stock_qty = %(stock)s WHERE sku = %(sku)s "
-                        "AND demo_stock_qty IS DISTINCT FROM %(stock)s", catalogue())
+                        "AND demo_stock_qty IS NULL", catalogue())
     return added
 
 

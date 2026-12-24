@@ -62,6 +62,7 @@ export type QueueOrder = {
 
 export type Queue = {
   orders: QueueOrder[];
+  total: number;
   counts: Partial<Record<OrderStatus | "collecting", number>>;
 };
 
@@ -104,26 +105,53 @@ export type OrderEvent = {
   created_at: string;
   after: { reason?: string; total_paise?: number } | null;
 };
+export type Range = 7 | 14 | 30;
 export type Summary = {
   totals: {
     waiting: number;
     needs_look: number;
-    confirmed_7d: number;
-    value_7d: number;
-    value_prev_7d: number;
+    confirmed: number;
+    confirmed_before: number;
+    value_paise: number;
+    value_before_paise: number;
     approve_seconds: number | null;
   };
-  days: {
-    day: string;
-    confirmed: number;
-    declined: number;
-    waiting: number;
-    value_paise: number;
-  }[];
-  top_parts: { name: string; category: Category; qty: number; value_paise: number }[];
+  days: { day: string; confirmed: number; value_paise: number }[];
+  top_parts: { id: string; name: string; category: Category; qty: number; value_paise: number }[];
   low_stock: { id: string; name: string; category: Category; stock_qty: number }[];
   languages: { language: "en" | "ta" | "hi"; n: number }[];
+  has_samples: boolean;
   model: { calls: number; cost_usd: number; latency_ms: number; failed: number } | null;
+};
+export type PartDetail = {
+  part: Part;
+  fits: string[];
+  names: { id: number; alias: string; language: string }[];
+  sold_30d: number;
+  orders: {
+    id: string;
+    order_no: number;
+    customer_name: string;
+    status: OrderStatus;
+    qty: number;
+    created_at: string;
+  }[];
+  changes: {
+    id: number;
+    field: "stock_qty" | "price_paise" | "added";
+    old_value: number | null;
+    new_value: number;
+    created_at: string;
+    actor: string;
+  }[];
+};
+export type NewPart = {
+  name: string;
+  category: Category;
+  price_paise: number;
+  stock_qty: number;
+  vehicle: string | null;
+  names: string[];
 };
 export type LineEdit = { line_id: string | null; part_id: string | null; qty: number | null };
 
@@ -209,9 +237,17 @@ const shop = <T>(path: string, method = "GET", body?: unknown) =>
   });
 
 export const whoAmI = () => shop<{ name: string; scope: "own" | "shop" }>("me");
-export const loadQueue = (status: OrderStatus, search = "") =>
-  shop<Queue>(`orders?${new URLSearchParams({ status, search })}`);
-export const loadSummary = () => shop<Summary>("summary");
+export const loadQueue = (status: OrderStatus, search = "", page = 1, size = 20) =>
+  shop<Queue>(
+    `orders?${new URLSearchParams({ status, search, page: String(page), size: String(size) })}`,
+  );
+export const loadSummary = (days: Range) => shop<Summary>(`summary?days=${days}`);
+export const loadPart = (id: string) => shop<PartDetail>(`parts/${id}`);
+export const addPart = (part: NewPart) => shop<Part>("parts", "POST", part);
+export const addPartName = (id: string, name: string) =>
+  shop<PartDetail>(`parts/${id}/names`, "POST", { name });
+export const removePartName = (id: string, nameId: number) =>
+  shop<PartDetail>(`parts/${id}/names/${nameId}`, "DELETE");
 export const updatePart = (id: string, change: { stock_qty?: number; price_paise?: number }) =>
   shop<Part>(`parts/${id}`, "PATCH", change);
 export const loadOrder = (id: string) =>

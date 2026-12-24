@@ -2,6 +2,8 @@
 @import "@fontsource-variable/google-sans/wght.css";
 
 @custom-variant dark (&:is(.dark *));
+/* The sidebar shrunk to icons. Set on <html> before the first paint, so it never flickers. */
+@custom-variant mini (html[data-sidebar="mini"] &);
 
 :root {
   color-scheme: light;
