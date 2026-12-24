@@ -12,9 +12,13 @@ async function forward(request: Request): Promise<Response> {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  let fromCookie = false;
   if (url.pathname.startsWith("/api/staff/") && !headers.has("authorization")) {
     const password = (await cookies()).get(STAFF_COOKIE)?.value;
-    if (password) headers.set("authorization", `Bearer ${password}`);
+    if (password) {
+      headers.set("authorization", `Bearer ${password}`);
+      fromCookie = true;
+    }
   }
 
   try {
@@ -26,6 +30,10 @@ async function forward(request: Request): Promise<Response> {
       cache: "no-store",
       signal: AbortSignal.timeout(85_000),
     });
+    // An old password must not lock someone out of their own orders.
+    if (fromCookie && answer.status === 401) {
+      (await cookies()).set(STAFF_COOKIE, "", { path: "/api", maxAge: 0 });
+    }
     return new Response(answer.body, {
       status: answer.status,
       headers: {

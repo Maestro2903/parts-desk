@@ -100,20 +100,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [menu, setMenu] = useState(false);
 
+  // Only the newest check counts. A slow older one must not undo a sign-in made meanwhile.
+  const checks = useRef(0);
   const check = useCallback(async () => {
+    const turn = ++checks.current;
     setFailed(null);
     let found: Scope;
     try {
       found = (await whoAmI()).scope;
     } catch (problem) {
       if (!(problem instanceof ApiError) || problem.status !== 401) {
+        if (turn !== checks.current) return;
         setFailed(problem instanceof Error ? problem.message : "The shop didn't load.");
         return;
       }
-      // An old staff cookie must not lock a visitor out of their own orders.
-      await signOut().catch(() => {});
+      // A refused staff cookie is cleared by our /api route, so the second try is as a visitor.
       found = (await whoAmI().catch(() => null))?.scope ?? "none";
     }
+    if (turn !== checks.current) return;
     setScope(found);
     if (found === "none") setWaiting(0);
     else {

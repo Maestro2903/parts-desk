@@ -4,7 +4,7 @@ An agent that takes spare part orders by chat in Tamil, Hindi, English or a mix.
 parts and quantities, asks one question if it isn't sure, and drafts an order. Shop staff approve
 the order before the customer gets a confirmation.
 
-Try it: https://parts-desk-lake.vercel.app
+Try it: https://metadesk-app.vercel.app
 
 The shop, prices, stock and customers are all made up.
 
