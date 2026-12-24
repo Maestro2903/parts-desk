@@ -22,7 +22,7 @@ Copy `.env.example` to `.env`. Only the first two are needed.
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Online payments. Keys starting `rzp_test_` move no real money |
 | `WHATSAPP_*` | Meta's four values, or 360dialog's test key |
 | `CF_ACCOUNT_ID`, `CF_AI_TOKEN` | Search by meaning |
-| `CHAT_URL` | The customer address, used in payment links |
+| `CHAT_URL`, `STAFF_URL` | The customer and staff addresses, used in bill links and alerts. Set both when hosting |
 
 `api/app/config.py` has the rest, such as daily limits. The website reads `API_URL`, `PROXY_SECRET` and
 `NEXT_PUBLIC_CHAT_URL`, and the defaults work locally.

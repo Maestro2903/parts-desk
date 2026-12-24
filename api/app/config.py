@@ -35,11 +35,12 @@ class Settings(BaseSettings):
     twilio_verify_sid: str = ""
     # Without Twilio, show the code on the screen. Turn this off for a real shop.
     show_codes: bool = True
-    # Where customers order, pay and see bills.
-    chat_url: str = "https://metadesk-chat.vercel.app"
+    # Where customers order, pay and see bills. A hosted shop must set both addresses,
+    # because a link to another shop's site opens nothing.
+    chat_url: str = "http://chat.localhost:4321"
 
     # Alerts
-    staff_url: str = "https://metadesk-app.vercel.app"
+    staff_url: str = "http://localhost:4321"
     alert_order_minutes: int = 30
 
     # Fill the demo with made-up past orders. Turn this off for a real shop.

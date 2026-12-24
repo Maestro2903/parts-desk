@@ -9,6 +9,8 @@ services:
     healthCheckPath: /healthz
     autoDeployTrigger: checksPass
     envVars:
+      - { key: CHAT_URL, value: "https://metadesk-chat.vercel.app" }
+      - { key: STAFF_URL, value: "https://metadesk-app.vercel.app" }
       - { key: DATABASE_URL, sync: false }
       - { key: ANTHROPIC_API_KEY, sync: false }
       - { key: STAFF_API_TOKEN, sync: false }
