@@ -14,6 +14,7 @@ import { PartPhoto } from "@/components/PartPhoto";
 import { Shortcut } from "@/components/Shortcut";
 import { Status } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -352,49 +353,48 @@ export function OrderSheet(props: {
               </Button>
             </div>
           ) : open ? (
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => props.setDeclining(true)}
-                aria-keyshortcuts="D"
-                className="h-11 px-4 hover:bg-destructive/10 hover:text-destructive sm:h-9 dark:hover:bg-destructive/15"
-              >
-                Decline
-                <Shortcut keys="D" className="max-lg:hidden" />
-              </Button>
-              <Button
-                disabled={busy || blocker !== null || props.typing}
-                aria-busy={props.approving}
-                aria-keyshortcuts="Meta+Enter Control+Enter"
-                onClick={props.onApprove}
-                className={cn(
-                  "relative h-11 px-4 tabular-nums sm:h-9",
-                  props.approving && "disabled:opacity-100",
-                )}
-              >
-                {/* The words stay to hold the width. A quick answer never shows the spinner. */}
-                <span
+            <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+              <Tip keys="D">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => props.setDeclining(true)}
+                  aria-keyshortcuts="D"
+                  className="h-11 px-4 hover:bg-destructive/10 hover:text-destructive sm:h-9 dark:hover:bg-destructive/15"
+                >
+                  Decline
+                </Button>
+              </Tip>
+              <Tip mod keys="Enter">
+                <Button
+                  disabled={busy || blocker !== null || props.typing}
+                  aria-busy={props.approving}
+                  aria-keyshortcuts="Meta+Enter Control+Enter"
+                  onClick={props.onApprove}
                   className={cn(
-                    "flex items-center gap-2 transition-opacity",
-                    props.approving && "opacity-0 delay-200",
+                    "relative h-11 px-4 tabular-nums sm:h-9",
+                    props.approving && "disabled:opacity-100",
                   )}
                 >
-                  Approve {rupees(order.total_paise)}
-                  <Shortcut mod keys="↵" className="max-lg:hidden" />
-                </span>
-                {props.approving && (
+                  {/* The words stay to hold the width. A quick answer never shows the spinner. */}
                   <span
-                    aria-hidden="true"
-                    className="absolute animate-in fill-mode-both delay-200 duration-150 fade-in-0"
+                    className={cn("transition-opacity", props.approving && "opacity-0 delay-200")}
                   >
-                    <Loader2 className="animate-spin" />
+                    Approve {rupees(order.total_paise)}
                   </span>
-                )}
-              </Button>
+                  {props.approving && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute animate-in fill-mode-both delay-200 duration-150 fade-in-0"
+                    >
+                      <Loader2 className="animate-spin" />
+                    </span>
+                  )}
+                </Button>
+              </Tip>
             </div>
           ) : (
-            <div className="grid w-full animate-rise auto-cols-fr grid-flow-col gap-2 empty:hidden sm:flex sm:w-auto">
+            <div className="grid w-full animate-rise auto-cols-fr grid-flow-col gap-2 empty:hidden sm:w-auto">
               {order.status === "confirmed" && can("refund") && (
                 <Button
                   variant="outline"
@@ -601,5 +601,17 @@ function Quantity(props: {
         <span className="sr-only">One more {props.name}</span>
       </button>
     </div>
+  );
+}
+
+/** The keys that press a button, shown after the mouse rests on it. */
+function Tip(props: { keys: string; mod?: boolean; children: React.ReactNode }) {
+  return (
+    <Tooltip delayDuration={400} disableHoverableContent>
+      <TooltipTrigger asChild>{props.children}</TooltipTrigger>
+      <TooltipContent sideOffset={6}>
+        Press <Shortcut mod={props.mod} keys={props.keys} className="font-medium opacity-100" />
+      </TooltipContent>
+    </Tooltip>
   );
 }

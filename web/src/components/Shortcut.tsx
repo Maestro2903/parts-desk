@@ -20,7 +20,7 @@ export function Shortcut(props: { keys: string; mod?: boolean; className?: strin
         props.className,
       )}
     >
-      {props.mod && (mac ? "⌘" : "Ctrl ")}
+      {props.mod && (mac ? (props.keys.length > 1 ? "⌘ " : "⌘") : "Ctrl ")}
       {props.keys}
     </kbd>
   );

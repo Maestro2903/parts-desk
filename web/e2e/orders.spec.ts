@@ -134,10 +134,17 @@ test("approve and decline line up, and approving shows progress", async ({ staff
     const [one, two] = [(await approve.boundingBox())!, (await decline.boundingBox())!];
     expect(two.y).toBeCloseTo(one.y, 1);
     expect(two.height).toBeCloseTo(one.height, 1);
-    if (width < 640) expect(two.width).toBeCloseTo(one.width, 1);
+    expect(two.width).toBeCloseTo(one.width, 1);
     // The border is drawn inside, so it adds nothing to the height.
     expect(await decline.evaluate((b) => getComputedStyle(b).boxShadow)).toMatch(/1px inset/);
   }
+  await decline.hover();
+  await expect(staff.getByRole("tooltip")).toHaveText("Press D");
+  await approve.hover();
+  await expect(
+    staff.getByRole("tooltip").filter({ hasText: /^Press (⌘|Ctrl) Enter$/ }),
+  ).toHaveCount(1);
+  await expect(staff.getByRole("tooltip").filter({ hasText: "Press D" })).toHaveCount(0);
   const before = (await approve.boundingBox())!.width;
   let answer = () => {};
   const wait = new Promise<void>((done) => (answer = done));
