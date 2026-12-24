@@ -73,19 +73,19 @@ export function Reply({ order, onSent }: { order: ShopOrder; onSent: () => Promi
 
   return (
     <form
-      className="shrink-0 border-t p-2.5"
+      className="flex min-h-14 shrink-0 flex-col justify-center border-t px-3 py-1"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
       }}
     >
       {error && (
-        <p role="alert" className="px-1.5 pb-2 text-[0.8125rem] text-destructive">
+        <p role="alert" className="px-1.5 py-2 text-[0.8125rem] text-destructive">
           {error}
         </p>
       )}
       {order.status === "collecting" && text.trim() && (
-        <p className="px-1.5 pb-2 text-[0.8125rem] text-muted-foreground">
+        <p className="px-1.5 py-2 text-[0.8125rem] text-muted-foreground">
           Sending this stops the automatic question and moves the order to To approve.
         </p>
       )}

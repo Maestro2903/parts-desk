@@ -54,15 +54,16 @@ export function StatusTab(props: {
       aria-label={count === undefined ? label : `${label}, ${count}`}
       onClick={props.onClick}
       className={cn(
-        "-mb-px flex min-w-0 flex-col items-center gap-0.5 rounded-t-lg border-b-2 border-transparent pt-2 pb-2 text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        on && "border-foreground text-foreground",
+        "tab-box -mb-px flex min-w-0 flex-col items-center gap-0.5 py-2.5 text-muted-foreground transition-colors hover:text-foreground",
+        on && "text-foreground",
       )}
     >
       <span className="flex h-6 items-center gap-1.5">
         <Icon className={cn("size-4", colour)} strokeWidth={2.25} aria-hidden="true" />
         <span
+          key={count}
           className={cn(
-            "text-base tabular-nums",
+            "animate-count text-base tabular-nums",
             props.work && count ? "font-semibold text-foreground" : "font-medium",
           )}
         >

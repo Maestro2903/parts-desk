@@ -1,5 +1,7 @@
 "use client";
 
+import { useRows } from "@/lib/rows";
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import { ArrowLeft, MessagesSquare, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,6 +15,7 @@ import { NEWS, PayStatus } from "@/components/shop/Money";
 import { NewOrder } from "@/components/shop/NewOrder";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Status, StatusTab } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import {
@@ -139,12 +142,16 @@ function OrdersDesk() {
   const told = useRef<Set<string> | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
-  const open = useCallback(async (id: string | null) => {
+  /**
+   * Only a click may write the address. Writing it after a wait would cancel a link that
+   * someone pressed in the meantime.
+   */
+  const open = useCallback(async (id: string | null, write = true) => {
     wanted.current = id;
     setSelected(id);
     setError(null);
     setDeclining(false);
-    history.replaceState(null, "", id ? `/shop?order=${id}` : "/shop");
+    if (write) history.replaceState(null, "", id ? `/shop?order=${id}` : "/shop");
     if (!id) return setOpened(null);
     try {
       const found = await loadOrder(id);
@@ -224,13 +231,13 @@ function OrdersDesk() {
   useEffect(() => {
     void (async () => {
       const linked = new URLSearchParams(location.search).get("order");
-      const found = linked ? await open(linked) : undefined;
+      const found = linked ? await open(linked, false) : undefined;
       const linkedTo = found?.order.status ?? "awaiting_approval";
       const status = linkedTo === "cancelled" ? "rejected" : linkedTo;
       setTab(status);
       if (found) setPane("order");
       const list = await refresh(status, "", 1);
-      if (!found && list) void open(list.orders[0]?.id ?? null);
+      if (!found && list) void open(list.orders[0]?.id ?? null, false);
     })();
   }, [open, refresh]);
 
@@ -265,9 +272,10 @@ function OrdersDesk() {
     only.current = keep;
     setShown(keep);
     setTab(id);
-    setQueue((now) => now && { ...now, orders: [] });
+    history.replaceState(null, "", "/shop");
+    setQueue((now) => now && { ...now, orders: [], total: -1 }); // -1 while it loads
     const found = await refresh(id, search, 1);
-    if (found) void open(found.orders[0]?.id ?? null);
+    if (found) void open(found.orders[0]?.id ?? null, false);
   };
 
   /** An order staff take over moves to another tab, so go there with it. */
@@ -314,8 +322,9 @@ function OrdersDesk() {
   };
 
   const turnTo = async (to: number) => {
+    history.replaceState(null, "", "/shop");
     const found = await refresh(tab, search, to);
-    if (found) void open(found.orders[0]?.id ?? null);
+    if (found) void open(found.orders[0]?.id ?? null, false);
   };
 
   const orders = queue?.orders ?? [];
@@ -367,17 +376,20 @@ function OrdersDesk() {
     document.querySelector(`[data-order="${selected}"]`)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
+  const rows = useRows();
+
   return (
-    <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)_21rem]">
+    <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] desk:grid-cols-[22rem_minmax(0,1fr)_21rem] 2xl:grid-cols-[24rem_minmax(0,1fr)_25rem]">
       <section
         aria-label="Orders"
         className={cn(
-          "h-full min-h-0 flex-col lg:flex lg:border-r",
+          "h-full min-h-0 animate-in flex-col duration-300 ease-out fade-in-0 slide-in-from-left-6 lg:flex lg:animate-none lg:border-r",
           pane === "queue" ? "flex" : "hidden",
         )}
       >
-        <div className="shrink-0 px-3 pt-3">
+        <div className="flex h-14 shrink-0 items-center border-b px-3">
           <SearchBox
+            className="w-full"
             inputRef={searchInput}
             value={search}
             onChange={(text) => {
@@ -388,10 +400,11 @@ function OrdersDesk() {
           />
         </div>
         <div
-          className="mt-2 grid shrink-0 grid-cols-4 gap-1 border-b px-2"
+          className="relative grid shrink-0 grid-cols-4 gap-1 border-b px-2"
           role="group"
           aria-label="Show orders"
         >
+          <Glide className="z-10 border-b-2 border-foreground" />
           {TABS.map((item) => (
             <StatusTab
               key={item.id}
@@ -413,8 +426,7 @@ function OrdersDesk() {
                 onClick={() => void switchTab(tab, id)}
                 className={cn(
                   "h-8 rounded-full px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                  shown === id &&
-                    "bg-primary text-primary-foreground shadow-none hover:text-primary-foreground",
+                  shown === id && "bg-accent text-foreground shadow-[inset_0_0_0_1px_var(--edge)]",
                 )}
               >
                 {label}
@@ -423,7 +435,7 @@ function OrdersDesk() {
             ))}
           </div>
         )}
-        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+        <div className="scrollbar-thin scroll-fade-b min-h-0 flex-1 overflow-y-auto">
           {queueError ? (
             <div className="space-y-3 p-4" role="alert">
               <p>{queueError}</p>
@@ -433,6 +445,11 @@ function OrdersDesk() {
             </div>
           ) : !queue ? (
             <QueueLoading label="Loading orders" />
+          ) : queue.total < 0 ? (
+            // Usually too quick to need this, so it waits before it shows.
+            <div className="animate-in delay-200 duration-200 fill-mode-both fade-in-0">
+              <QueueLoading label="Loading orders" />
+            </div>
           ) : orders.length === 0 ? (
             <div className="space-y-3 p-4">
               <p className="font-medium">
@@ -447,7 +464,11 @@ function OrdersDesk() {
               )}
             </div>
           ) : (
-            <ul className="space-y-0.5 p-2">
+            <ul
+              key={`${tab} ${shown} ${page}`}
+              ref={rows}
+              className="animate-in space-y-0.5 p-2 pb-5 duration-200 fade-in-0"
+            >
               {orders.map((order) => (
                 <li key={order.id}>
                   <button
@@ -539,28 +560,60 @@ function OrdersDesk() {
         )}
       </section>
 
-      <main className={cn("h-full min-h-0 flex-col lg:flex", pane === "queue" ? "hidden" : "flex")}>
-        <div className="flex h-11 shrink-0 items-center justify-between border-b px-2 xl:hidden">
-          <Button variant="ghost" size="sm" onClick={() => setPane("queue")} className="lg:hidden">
-            <ArrowLeft aria-hidden="true" />
-            Orders
-          </Button>
-          {opened && (
+      <main
+        className={cn(
+          "h-full min-h-0 animate-in flex-col duration-300 ease-out fade-in-0 slide-in-from-right-6 lg:flex lg:animate-none",
+          pane === "queue" ? "hidden" : "flex",
+        )}
+      >
+        <div className="h-14 shrink-0 border-b">
+          <div className="mx-auto flex h-full max-w-3xl items-center gap-3 px-4 sm:px-6">
             <Button
               variant="ghost"
-              size="sm"
-              onClick={() => setPane(pane === "side" ? "order" : "side")}
-              className="ml-auto"
+              size="icon"
+              aria-label="Back to the list"
+              onClick={() => setPane("queue")}
+              className={cn("-mr-1 -ml-2.5 lg:hidden", pane === "side" && "hidden")}
             >
-              {pane !== "side" && <MessagesSquare aria-hidden="true" />}
-              {pane === "side" ? "Back to the order" : "Messages and history"}
+              <ArrowLeft aria-hidden="true" />
             </Button>
-          )}
+            {opened ? (
+              <>
+                <h2 className="truncate text-base font-semibold tabular-nums">
+                  Order {opened.order.order_no}
+                </h2>
+                <span key={opened.order.status} className="animate-count">
+                  <Status status={opened.order.status} look={opened.order.needs_person} />
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={pane === "side" ? undefined : "Messages and history"}
+                  onClick={() => setPane(pane === "side" ? "order" : "side")}
+                  className="ml-auto desk:hidden"
+                >
+                  {pane === "side" ? (
+                    "Back to the order"
+                  ) : (
+                    <>
+                      <MessagesSquare aria-hidden="true" />
+                      <span className="max-[24rem]:hidden">Messages</span>
+                    </>
+                  )}
+                </Button>
+              </>
+            ) : (
+              !error && (selected || !queue) && <Skeleton className="h-5 w-32" />
+            )}
+          </div>
         </div>
         {opened ? (
           <>
             <div
-              className={cn("min-h-0 flex-1 flex-col", pane === "side" ? "hidden xl:flex" : "flex")}
+              className={cn(
+                "min-h-0 flex-1 flex-col",
+                pane === "side" ? "hidden desk:flex" : "flex",
+              )}
             >
               <OrderSheet
                 key={opened.order.id}
@@ -592,12 +645,12 @@ function OrdersDesk() {
                 }
                 onTakeOver={() => void act(takeOver)}
                 onMoney={(change) => void act(change)}
-                onWrite={() => setPane("side")}
+
                 onNext={tab === "awaiting_approval" && next ? () => void open(next.id) : null}
               />
             </div>
             {pane === "side" && (
-              <div className="flex min-h-0 flex-1 xl:hidden">
+              <div className="flex min-h-0 flex-1 animate-in duration-250 ease-out fade-in-0 slide-in-from-right-6 desk:hidden">
                 <SidePanel {...opened} onSent={sent} />
               </div>
             )}
@@ -615,11 +668,11 @@ function OrdersDesk() {
         )}
       </main>
 
-      <aside aria-label="Messages and history" className="hidden h-full min-h-0 border-l xl:flex">
+      <aside aria-label="Messages and history" className="hidden h-full min-h-0 border-l desk:flex">
         {opened ? (
           <SidePanel {...opened} onSent={sent} />
         ) : (
-          !error && (selected || !queue) && <ChatLoading className="w-full px-3 pt-16" />
+          !error && (selected || !queue) && <ChatLoading className="w-full px-3 pt-18" />
         )}
       </aside>
     </div>

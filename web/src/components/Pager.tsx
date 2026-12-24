@@ -1,3 +1,4 @@
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export function Pager(props: {
   return (
     <nav
       aria-label={`Pages of ${props.what}`}
-      className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-t px-3 py-1.5 text-[0.8125rem] sm:px-4"
+      className="flex h-14 shrink-0 items-center justify-between gap-3 border-t px-3 text-[0.8125rem] lg:px-4"
     >
       <div className="flex items-center gap-4">
         <p className="whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
@@ -63,7 +64,8 @@ export function Pager(props: {
           </div>
         )}
       </div>
-      <div className="flex items-center gap-1">
+      <div className="relative flex items-center gap-1">
+        {!props.compact && <Glide className="rounded-md bg-card shadow-control" />}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -90,8 +92,8 @@ export function Pager(props: {
                 aria-current={number === page ? "page" : undefined}
                 onClick={() => props.onPage(number)}
                 className={cn(
-                  "h-8 min-w-8 rounded-md px-2 font-medium text-muted-foreground tabular-nums transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:hidden",
-                  number === page && "bg-card text-foreground shadow-control",
+                  "relative h-8 min-w-8 rounded-md px-2 font-medium text-muted-foreground tabular-nums transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:hidden",
+                  number === page && "text-foreground",
                 )}
               >
                 {number}

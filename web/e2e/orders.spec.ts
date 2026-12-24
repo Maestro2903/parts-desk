@@ -1,4 +1,4 @@
-import { api, expect, newOrder, test, type Part } from "./shop";
+import { api, expect, newOrder, phone, say, test, type Part } from "./shop";
 
 const stepper = "Quantity";
 
@@ -82,4 +82,43 @@ test("a big payment doesn't promise a bill that needs an address", async ({ staf
   await api("POST", `orders/${order.id}/approve`, { version: order.version });
   await staff.goto(`/shop?order=${order.id}`);
   await expect(staff.getByText("No bill yet.")).toBeVisible();
+});
+
+test("opening another order shows only that customer's messages", async ({ staff }) => {
+  const made = [];
+  for (const qty of [2, 3, 4]) made.push({ qty, order: await newOrder([["HRN-12-L", qty]]) });
+  await staff.setViewportSize({ width: 1440, height: 900 });
+  await staff.goto("/shop");
+  const side = staff.getByRole("complementary", { name: "Messages and history" });
+  for (const { qty, order } of [...made, ...made]) {
+    await staff.locator(`[data-order="${order.id}"]`).click();
+    await expect(staff.getByRole("heading", { name: `Order ${order.order_no}` })).toBeVisible();
+    await expect(side.locator(".thread")).toHaveCount(1);
+    await expect(side.locator(".thread")).toContainText(`${qty} x Horn 12V`);
+  }
+});
+
+test("a long chat still scrolls to a message that was just sent", async ({
+  staff,
+  page,
+  customer,
+}) => {
+  test.setTimeout(60_000);
+  const chat = await page.context().newPage();
+  const number = phone();
+  await customer(chat, number);
+  await say(chat, "activa horn 2");
+  await expect(chat.getByText("not confirmed yet").first()).toBeVisible();
+  const { orders } = await api<{ orders: { id: string }[] }>("GET", `orders?search=${number}`);
+  const write = (text: string) =>
+    api("POST", `orders/${orders[0].id}/message`, { id: crypto.randomUUID(), text });
+  // The backend sends the latest 60 messages, so from here on the count stays the same.
+  for (let i = 0; i < 60; i++) await write(`Message ${i}`);
+  await staff.setViewportSize({ width: 1440, height: 900 });
+  await staff.goto(`/shop?order=${orders[0].id}`);
+  const side = staff.getByRole("complementary", { name: "Messages and history" });
+  await expect(side.getByText("Message 59")).toBeInViewport();
+  await side.getByPlaceholder("Write to the customer").fill("The newest one");
+  await staff.keyboard.press("Enter");
+  await expect(side.locator(".thread").getByText("The newest one")).toBeInViewport({ ratio: 1 });
 });

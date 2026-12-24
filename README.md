@@ -64,6 +64,17 @@ account to try it.
   <img src="docs/images/sign-in.webp" width="640" alt="The web chat asking for the 6-digit code it sent">
 </p>
 
+### Staff check each order in one place
+
+The list, the order and the customer's messages sit side by side. Staff change a part or a quantity, take money off, add
+delivery, and approve. On a phone these are separate screens.
+
+<p align="center">
+  <img src="docs/images/staff-phone-list.webp" width="300" alt="Orders waiting for approval, on a phone">
+  &nbsp;&nbsp;
+  <img src="docs/images/staff-phone-order.webp" width="300" alt="One order on a phone, with its parts, delivery and total">
+</p>
+
 ### Payments and GST bills
 
 After approval, the customer gets a link to pay with Razorpay, UPI or cash. The bill appears on the same page and as a PDF,
@@ -131,7 +142,8 @@ flowchart LR
   api <--> razorpay["Razorpay<br/>payments"]
 ```
 
-Both sites are one Next.js app on Vercel. The backend runs on Render, the database on Neon.
+Both sites are one Next.js app on Vercel. The backend runs on Render, the database on Neon, and a small Cloudflare Worker keeps the
+backend awake.
 
 | Part | Built with | What it does |
 |---|---|---|

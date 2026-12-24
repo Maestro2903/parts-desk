@@ -16,7 +16,8 @@ What each page does, and the rules behind orders, money and parcels.
 ## The staff pages
 
 - `/login` is the only page that opens without a password.
-- `/shop` is where orders are checked, corrected and approved, 20 to a page.
+- `/shop` is where orders are checked, corrected and approved, 20 to a page. On screens under 1440 px wide, the Messages button
+  opens the customer's messages in place of the order.
 - `/shop/overview` has sales, best sellers and low stock for 7, 14 or 30 days, compared with the days before.
 - `/shop/alerts` lists what needs attention and sets up phone alerts.
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the

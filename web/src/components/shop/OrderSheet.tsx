@@ -1,3 +1,4 @@
+import { useRows } from "@/lib/rows";
 import NumberFlow from "@number-flow/react";
 import { cn } from "cn";
 import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
@@ -81,7 +82,6 @@ export function OrderSheet(props: {
   setTyping: (on: boolean) => void;
   onMoney: (change: (order: ShopOrder) => Promise<ShopOrder>) => void;
   /** Show the messages, on screens where they aren't already beside the order. */
-  onWrite: () => void;
   onNext: (() => void) | null;
 }) {
   const [cancelling, setCancelling] = useState(false);
@@ -101,22 +101,27 @@ export function OrderSheet(props: {
   const blocker = blockerFor(order);
   const partial = order.lines.some((line) => !line.part_id || !line.qty);
 
+  const rows = useRows();
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+      <div className="scrollbar-thin min-h-0 flex-1 animate-in overflow-y-auto duration-200 ease-out fade-in-0">
         <article
           aria-label={`Order ${order.order_no}`}
-          className="mx-auto max-w-2xl px-4 py-5 sm:px-7 sm:py-7"
+          className="mx-auto max-w-3xl px-4 py-5 sm:px-6 sm:py-6"
         >
-          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <h2 className="text-2xl leading-tight font-semibold">Order {order.order_no}</h2>
-            <Status status={order.status} look={order.needs_person} />
-          </header>
-          <p className="mt-1 text-muted-foreground">
-            {order.customer_name}, {when(order.created_at)}.{" "}
-            {inPerson ? "Taken in person." : `Writes in ${LANGUAGE[order.language]}.`}
-          </p>
-          <Contact order={order} onWrite={sells ? props.onWrite : null} />
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <div className="min-w-0">
+              <h3 className="text-lg leading-snug font-semibold wrap-anywhere">
+                {order.customer_name}
+              </h3>
+              <p className="text-[0.8125rem] text-muted-foreground">
+                {when(order.created_at)}.{" "}
+                {inPerson ? "Taken in person." : `Writes in ${LANGUAGE[order.language]}.`}
+              </p>
+            </div>
+            <Contact order={order} />
+          </div>
           {order.customer_note && (
             <p className="mt-3 rounded-lg bg-muted px-3.5 py-2 whitespace-pre-line wrap-anywhere">
               {order.customer_note}
@@ -133,7 +138,7 @@ export function OrderSheet(props: {
           )}
 
           {undecided && order.notes.length > 0 && (
-            <div className="mt-5 flex gap-3 rounded-xl bg-look-soft px-4 py-3 text-look">
+            <div className="mt-5 flex animate-rise gap-3 rounded-xl bg-look-soft px-4 py-3 text-look">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <div>
                 <h3 className="font-semibold">Check before you approve</h3>
@@ -148,8 +153,8 @@ export function OrderSheet(props: {
 
           {sells && <Offer order={order} parts={props.parts} busy={busy} act={props.onMoney} />}
 
-          <div className="mt-6 rounded-2xl shadow-card">
-            <ul>
+          <div className="mt-5 rounded-2xl shadow-card">
+            <ul ref={rows}>
               {order.lines.map((line, index) => {
                 const short = Boolean(line.part_id && line.qty && !line.stock_ok);
                 return (
@@ -243,15 +248,8 @@ export function OrderSheet(props: {
                 );
               })}
             </ul>
-            <Extras
-              order={order}
-              busy={busy}
-              open={open}
-              discounts={can("refund")}
-              onSave={props.onExtras}
-            />
-            <div className="flex min-h-15 items-center justify-between gap-4 rounded-b-2xl bg-muted/60 px-4 py-2.5 sm:px-5">
-              {open ? (
+            {open && (
+              <div className="border-b px-4 py-2 sm:px-5">
                 <PartPicker
                   adding
                   parts={props.parts}
@@ -261,27 +259,28 @@ export function OrderSheet(props: {
                     props.onSave([...edits, { line_id: null, part_id: part.id, qty: 1 }])
                   }
                 />
-              ) : (
-                <p className="font-medium">Total</p>
-              )}
-              <p className="flex items-baseline gap-3">
-                {open && (
-                  <span className="text-muted-foreground">
-                    {partial ? "Total so far" : "Total"}
-                  </span>
-                )}
-                <NumberFlow
-                  value={order.total_paise / 100}
-                  locales="en-IN"
-                  format={{
-                    style: "currency",
-                    currency: "INR",
-                    maximumFractionDigits: 2,
-                    trailingZeroDisplay: "stripIfInteger",
-                  }}
-                  className="text-xl font-semibold tabular-nums"
-                />
-              </p>
+              </div>
+            )}
+            <Extras
+              order={order}
+              busy={busy}
+              open={open}
+              discounts={can("refund")}
+              onSave={props.onExtras}
+            />
+            <div className="flex min-h-15 items-center justify-between gap-4 rounded-b-2xl bg-muted/60 px-4 py-2.5 sm:px-5">
+              <p className="font-medium">{open && partial ? "Total so far" : "Total"}</p>
+              <NumberFlow
+                value={order.total_paise / 100}
+                locales="en-IN"
+                format={{
+                  style: "currency",
+                  currency: "INR",
+                  maximumFractionDigits: 2,
+                  trailingZeroDisplay: "stripIfInteger",
+                }}
+                className="text-xl font-semibold tabular-nums"
+              />
             </div>
           </div>
           <Money
@@ -294,12 +293,12 @@ export function OrderSheet(props: {
         </article>
       </div>
 
-      <footer className="shrink-0 border-t px-4 py-3 sm:px-7">
-        <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-end gap-x-4 gap-y-2.5">
+      <footer className="shrink-0 border-t">
+        <div className="mx-auto flex min-h-[calc(3.5rem-1px)] max-w-3xl flex-wrap items-center justify-end gap-x-4 gap-y-2 px-4 py-2 sm:px-6 sm:py-1.5">
           <p
             aria-live="polite"
             className={cn(
-              "min-w-40 flex-1 text-[0.8125rem] leading-snug text-muted-foreground",
+              "min-w-32 flex-1 text-[0.8125rem] leading-snug text-muted-foreground",
               (props.error || props.undelivered) && "text-destructive",
             )}
           >
@@ -330,17 +329,22 @@ export function OrderSheet(props: {
                 variant="outline"
                 disabled={busy}
                 onClick={() => props.setDeclining(true)}
-                className="h-10"
+                className="h-10 sm:h-9"
               >
                 Decline
               </Button>
-              <Button variant="outline" disabled={busy} onClick={props.onTakeOver} className="h-10">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={props.onTakeOver}
+                className="h-10 sm:h-9"
+              >
                 Finish it myself
               </Button>
               <Button
                 disabled={busy || !order.can_write}
                 onClick={props.onAskAgain}
-                className="h-10 flex-1 px-5 sm:flex-none"
+                className="h-10 sm:h-9 flex-1 px-5 sm:flex-none"
               >
                 Ask again
               </Button>
@@ -351,7 +355,7 @@ export function OrderSheet(props: {
                 variant="outline"
                 disabled={busy}
                 onClick={() => props.setDeclining(true)}
-                className="h-10"
+                className="h-10 sm:h-9"
               >
                 Decline
                 <Kbd className="max-lg:hidden">D</Kbd>
@@ -359,7 +363,7 @@ export function OrderSheet(props: {
               <Button
                 disabled={busy || blocker !== null || props.typing}
                 onClick={props.onApprove}
-                className="h-10 flex-1 px-5 tabular-nums sm:flex-none"
+                className="h-10 sm:h-9 flex-1 px-5 tabular-nums sm:flex-none"
               >
                 Approve {rupees(order.total_paise)}
                 <Kbd className="bg-primary-foreground/15 text-primary-foreground max-lg:hidden">
@@ -368,19 +372,19 @@ export function OrderSheet(props: {
               </Button>
             </div>
           ) : (
-            <div className="flex gap-2">
+            <div className="flex animate-rise gap-2">
               {order.status === "confirmed" && can("refund") && (
                 <Button
                   variant="outline"
                   disabled={busy}
                   onClick={() => setCancelling(true)}
-                  className="h-10"
+                  className="h-10 sm:h-9"
                 >
                   Cancel order
                 </Button>
               )}
               {props.onNext && (
-                <Button autoFocus onClick={props.onNext} className="h-10 px-5">
+                <Button autoFocus onClick={props.onNext} className="h-10 sm:h-9 px-5">
                   Next order
                 </Button>
               )}
@@ -464,10 +468,10 @@ function refundNote(order: ShopOrder) {
 }
 
 /** Every way to reach the customer about this order. */
-function Contact({ order, onWrite }: { order: ShopOrder; onWrite: (() => void) | null }) {
+function Contact({ order }: { order: ShopOrder }) {
   const phone = order.customer_phone;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {phone ? (
         <>
           <Button variant="outline" size="sm" asChild>
@@ -481,6 +485,7 @@ function Contact({ order, onWrite }: { order: ShopOrder; onWrite: (() => void) |
             variant="ghost"
             size="icon-sm"
             aria-label="Copy number"
+            className="-mx-1 text-muted-foreground"
             onClick={() =>
               void navigator.clipboard.writeText(phone).then(
                 () => toast("Number copied"),
@@ -499,11 +504,6 @@ function Contact({ order, onWrite }: { order: ShopOrder; onWrite: (() => void) |
         </>
       ) : (
         <p className="text-[0.8125rem] text-muted-foreground">They haven't left a phone number.</p>
-      )}
-      {order.can_write && onWrite && (
-        <Button variant="outline" size="sm" onClick={onWrite} className="xl:hidden">
-          Write to them
-        </Button>
       )}
     </div>
   );

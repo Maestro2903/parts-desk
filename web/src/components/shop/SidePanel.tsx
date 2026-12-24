@@ -1,5 +1,6 @@
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/AppShell";
 import { ChatLine } from "@/components/ChatLine";
 import type { Opened } from "@/components/shop/OrdersPage";
@@ -13,10 +14,11 @@ export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col">
       <div
-        className="flex h-12 shrink-0 items-center gap-1 border-b px-3"
+        className="relative flex h-14 shrink-0 items-center gap-1 border-b px-3"
         role="group"
         aria-label="Show"
       >
+        <Glide className="rounded-md bg-accent" />
         {(["messages", "history"] as const).map((id) => (
           <button
             key={id}
@@ -24,8 +26,8 @@ export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
             aria-pressed={view === id}
             onClick={() => setView(id)}
             className={cn(
-              "h-8 rounded-md px-3 text-[0.8125rem] font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-              view === id && "bg-accent text-foreground",
+              "relative h-8 rounded-md px-3 text-[0.8125rem] font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              view === id && "text-foreground",
             )}
           >
             {id === "messages" ? "Messages" : "History"}
@@ -33,10 +35,11 @@ export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
         ))}
       </div>
       {view === "messages" ? (
-        <>
+        // One key for both. The same key on each would leave the last customer's messages behind.
+        <Fragment key={props.order.id}>
           <Messages {...props} />
-          {can("sell") && <Reply key={props.order.id} order={props.order} onSent={props.onSent} />}
-        </>
+          {can("sell") && <Reply order={props.order} onSent={props.onSent} />}
+        </Fragment>
       ) : (
         <History events={props.events} />
       )}
@@ -46,14 +49,36 @@ export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
 
 function Messages({ order, messages }: Opened) {
   const box = useRef<HTMLDivElement>(null);
+  const shown = useRef("");
+  // Not how many there are: a long chat always holds its latest 60.
+  const newest = messages.at(-1)?.seq;
+  // What was there when this order opened stays still. Only later messages move in.
+  const [old] = useState(() => new Set(messages.map((message) => message.seq)));
   useEffect(() => {
-    box.current?.scrollTo({ top: box.current.scrollHeight });
-  }, [order.id, messages.length]);
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.current?.scrollTo({
+      top: box.current.scrollHeight,
+      behavior: shown.current === order.id && !calm ? "smooth" : "instant",
+    });
+    shown.current = order.id;
+  }, [order.id, newest]);
+  // While the panel is hidden on a small window it can't scroll, so do it when it appears.
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    let hidden = !node.clientHeight;
+    const size = new ResizeObserver(() => {
+      if (hidden && node.clientHeight) node.scrollTo({ top: node.scrollHeight });
+      hidden = !node.clientHeight;
+    });
+    size.observe(node);
+    return () => size.disconnect();
+  }, []);
   return (
     <div className="thread flex min-h-0 flex-1 flex-col">
       <div
         ref={box}
-        className="scrollbar-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 py-4"
+        className="scrollbar-thin min-h-0 flex-1 animate-in space-y-0.5 overflow-y-auto px-3 py-4 duration-200 fade-in-0"
       >
         {messages.map((message, index) => {
           const about = message.about_this_order;
@@ -69,6 +94,7 @@ function Messages({ order, messages }: Opened) {
               )}
               <ChatLine
                 compact
+                fresh={!old.has(message.seq)}
                 linkMine
                 text={message.body}
                 media={
@@ -127,7 +153,7 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
 
 function History({ events }: { events: OrderEvent[] }) {
   return (
-    <ol className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-5">
+    <ol className="scrollbar-thin min-h-0 flex-1 animate-in overflow-y-auto p-5 duration-200 fade-in-0">
       {events.map((event, index) => (
         <li key={event.id} className="relative flex gap-3.5 pb-6 last:pb-0">
           {index < events.length - 1 && (

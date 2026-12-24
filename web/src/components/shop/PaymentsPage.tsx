@@ -1,5 +1,6 @@
 "use client";
 
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -85,7 +86,8 @@ export function PaymentsPage() {
           label="Search customer, order or bill"
           className="sm:order-2 sm:mb-2.5 w-full sm:ml-auto sm:w-80"
         />
-        <div role="group" aria-label="Show payments" className="flex gap-4">
+        <div role="group" aria-label="Show payments" className="relative flex gap-1">
+          <Glide className="z-10 border-b-2 border-foreground" />
           {TABS.map((item) => (
             <button
               key={item.id}
@@ -97,8 +99,8 @@ export function PaymentsPage() {
                 setFound((now) => now && { ...now, orders: [], total: -1 });
               }}
               className={cn(
-                "-mb-px h-11 border-b-2 border-transparent text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline",
-                tab === item.id && "border-foreground text-foreground",
+                "tab-box -mb-px h-12 px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
+                tab === item.id && "text-foreground",
               )}
             >
               {item.label}
@@ -147,7 +149,7 @@ export function PaymentsPage() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody key={`${tab} ${page}`} className="animate-in duration-200 fade-in-0">
               {found.orders.map((order) => {
                 const go = () => router.push(`/shop?order=${order.id}`);
                 return (

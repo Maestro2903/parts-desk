@@ -1,5 +1,6 @@
 "use client";
 
+import { useRows } from "@/lib/rows";
 import { cn } from "cn";
 import { Copy, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -32,6 +33,7 @@ const says = (error: unknown) =>
 
 /** Who can sign in and what each of them may do. */
 export function TeamPage() {
+  const rows = useRows();
   const [people, setPeople] = useState<Person[] | null>(null);
   const [editing, setEditing] = useState<Person | "new" | null>(null);
   const [made, setMade] = useState<NewPassword | null>(null);
@@ -87,7 +89,7 @@ export function TeamPage() {
           ) : people.length === 0 ? (
             <p className="font-medium">Only you can sign in so far.</p>
           ) : (
-            <ul className="divide-y rounded-xl shadow-card">
+            <ul ref={rows} className="divide-y rounded-xl shadow-card">
               {people.map((person) => (
                 <li
                   key={person.id}

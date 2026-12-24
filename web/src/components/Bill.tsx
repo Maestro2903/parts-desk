@@ -64,13 +64,18 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
       <div
         className={cn(
           "rounded-t-xl px-5 pt-4 pb-6 transition-colors duration-500",
-          done ? "bg-paper text-ink [--line:var(--rule)]" : "bg-card [--line:var(--border)]",
+          done
+            ? "bg-paper text-ink [--line:var(--rule)]"
+            : "bg-bubble [--line:var(--border)] dark:[--line:#343836]",
         )}
       >
         <header className="flex items-baseline justify-between gap-4 pb-3">
           <h3 className="text-base font-semibold">Order</h3>
           <p
-            className={cn("font-semibold tabular-nums", done ? "text-serial" : "text-destructive")}
+            className={cn(
+              "font-semibold tabular-nums",
+              done ? "text-serial" : "text-muted-foreground",
+            )}
           >
             No. {slip.order_no}
           </p>

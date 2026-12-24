@@ -400,7 +400,9 @@ export default function Chat() {
         <main
           className={cn(
             "flex min-h-0 flex-1 flex-col",
-            messages.length || pending ? "thread" : "bg-thread",
+            messages.length || pending
+              ? "thread"
+              : "bg-linear-to-b from-(--thread) to-(--thread-end)",
           )}
         >
           {empty ? (
@@ -425,7 +427,7 @@ export default function Chat() {
                         type="button"
                         lang={example.lang}
                         onClick={() => send(example.text)}
-                        className="flex h-full min-h-12 w-full items-center rounded-xl bg-card px-4 py-2.5 text-left text-[0.9375rem] leading-normal shadow-card transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        className="flex h-full min-h-12 w-full items-center rounded-xl bg-bubble px-4 py-2.5 text-left text-[0.9375rem] leading-normal shadow-card transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {example.text}
                       </button>
@@ -468,7 +470,7 @@ export default function Chat() {
                       return (
                         <Fragment key={message.seq}>
                           {newDay && (
-                            <p className="mx-auto my-4 rounded-full bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-[0_0_0_1px_var(--edge)] first:mt-auto">
+                            <p className="mx-auto my-4 rounded-full bg-bubble px-3 py-1 text-xs font-medium text-muted-foreground shadow-bubble first:mt-auto">
                               {day}
                             </p>
                           )}
@@ -555,7 +557,7 @@ export default function Chat() {
                             role="status"
                             className="mt-3.5 flex origin-bottom-left animate-bubble [animation-delay:180ms]"
                           >
-                            <span className="flex min-h-10 items-center gap-1.5 rounded-[1.125rem] rounded-bl-md bg-card px-4 text-[0.9375rem] shadow-[0_0_0_1px_var(--edge)]">
+                            <span className="flex min-h-10 items-center gap-1.5 rounded-[1.125rem] rounded-bl-md bg-bubble px-4 text-[0.9375rem] shadow-bubble">
                               {slow ? (
                                 "The server was asleep. This can take up to a minute."
                               ) : (
@@ -591,7 +593,7 @@ export default function Chat() {
             {loadError && (
               <div
                 role="alert"
-                className="mb-2 flex items-center justify-between gap-3 rounded-xl bg-card py-2 pr-2 pl-4 shadow-card"
+                className="mb-2 flex items-center justify-between gap-3 rounded-xl bg-bubble py-2 pr-2 pl-4 shadow-card"
               >
                 <p className="text-destructive">{loadError}</p>
                 <Button size="sm" variant="outline" onClick={() => void refresh()}>
@@ -643,7 +645,7 @@ export default function Chat() {
               )}
               <div
                 hidden={recording}
-                className="flex items-end gap-1 rounded-3xl bg-card p-1.5 pl-4 shadow-control transition-shadow focus-within:shadow-[0_0_0_1.5px_var(--ring)] [&[hidden]]:hidden"
+                className="flex items-end gap-1 rounded-3xl bg-bubble p-1.5 pl-4 shadow-control transition-shadow focus-within:shadow-[0_0_0_1.5px_var(--ring)] [&[hidden]]:hidden"
               >
                 <textarea
                   ref={input}
@@ -753,7 +755,7 @@ function Options(props: {
   onPick: (option: string) => void;
 }) {
   return (
-    <ul className="mt-2 w-full max-w-sm animate-rise overflow-hidden rounded-2xl bg-card shadow-card [animation-delay:120ms]">
+    <ul className="mt-2 w-full max-w-sm animate-rise overflow-hidden rounded-2xl bg-bubble shadow-bubble [animation-delay:120ms]">
       {props.options.map((option) => (
         <li key={option} className="border-b last:border-0">
           <button
@@ -781,7 +783,7 @@ function Options(props: {
 function SoFar({ slip }: { slip: Slip }) {
   const done = slip.lines.filter((line) => line.settled).length;
   return (
-    <div className="mb-2 flex animate-rise items-center gap-3 rounded-xl bg-card px-4 py-2 text-[0.8125rem] shadow-card">
+    <div className="mb-2 flex animate-rise items-center gap-3 rounded-xl bg-bubble px-4 py-2 text-[0.8125rem] shadow-card">
       <p className="shrink-0 font-medium tabular-nums">Order {slip.order_no}</p>
       <p className="min-w-0 truncate text-muted-foreground">
         {done} of {slip.lines.length} {slip.lines.length === 1 ? "part" : "parts"} ready. Answer

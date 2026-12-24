@@ -49,7 +49,8 @@ export function ChatLine(props: {
         className={cn(
           "w-fit max-w-[85%] rounded-[1.125rem] px-3.5 py-2 leading-normal wrap-anywhere whitespace-pre-line",
           props.compact ? "text-[0.875rem]" : "text-[0.9688rem] sm:max-w-[min(80%,34rem)]",
-          mine ? "bg-sent" : "bg-card shadow-[0_0_0_1px_var(--edge)]",
+          "shadow-bubble",
+          mine ? "bg-sent" : "bg-bubble",
           mine ? !first && "rounded-tr-md" : !first && "rounded-tl-md",
           mine ? "rounded-br-md" : "rounded-bl-md",
           !last && "mb-0",
@@ -60,7 +61,12 @@ export function ChatLine(props: {
         {props.by && <span className="block text-xs font-semibold text-brand">{props.by}</span>}
         {props.media}
         {mine && !props.linkMine ? props.text : linked(props.text)}
-        <span className="float-right mt-1.5 ml-3 flex items-center gap-1 text-[0.6875rem] leading-none text-muted-foreground tabular-nums">
+        <span
+          className={cn(
+            "float-right mt-1.5 ml-3 flex items-center gap-1 text-[0.6875rem] leading-none text-muted-foreground tabular-nums",
+            mine && "dark:text-foreground/70",
+          )}
+        >
           {props.time && time(props.time)}
           {mine && (
             <>

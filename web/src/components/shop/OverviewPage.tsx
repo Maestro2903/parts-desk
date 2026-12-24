@@ -1,5 +1,7 @@
 "use client";
 
+import NumberFlow from "@number-flow/react";
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -60,7 +62,12 @@ export function OverviewPage() {
   return (
     <div className="flex h-full flex-col">
       <PageBar title="Overview">
-        <div role="group" aria-label="Days to show" className="flex rounded-lg bg-muted p-0.5">
+        <div
+          role="group"
+          aria-label="Days to show"
+          className="relative flex rounded-lg bg-muted p-0.5"
+        >
+          <Glide className="rounded-md bg-card shadow-control" />
           {([7, 14, 30] as const).map((days) => (
             <button
               key={days}
@@ -69,8 +76,8 @@ export function OverviewPage() {
               aria-pressed={range === days}
               onClick={() => setRange(days)}
               className={cn(
-                "h-7 rounded-md px-2.5 text-[0.8125rem] font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                range === days && "bg-card text-foreground shadow-control",
+                "relative h-7 rounded-md px-2.5 text-[0.8125rem] font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                range === days && "text-foreground",
               )}
             >
               {days}
@@ -117,13 +124,14 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
     {
       id: "value" as const,
       label: "Sales",
-      value: rupees(totals.value_paise),
+      value: totals.value_paise / 100,
+      money: true,
       note: compared(totals.value_paise, totals.value_before_paise, range),
     },
     {
       id: "orders" as const,
       label: "Confirmed orders",
-      value: String(totals.confirmed),
+      value: totals.confirmed,
       note: compared(totals.confirmed, totals.confirmed_before, range),
     },
   ];
@@ -132,7 +140,8 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
     <main className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-5xl p-4 sm:p-6">
         <section aria-label="Sales and orders" className="overflow-hidden rounded-2xl shadow-card">
-          <div className="grid grid-cols-2 border-b lg:grid-cols-5 lg:divide-x">
+          <div className="relative grid grid-cols-2 border-b lg:grid-cols-5 lg:divide-x">
+            <Glide className="z-10 border-x-0 border-b-2 border-foreground" />
             {metrics.map((metric) => (
               <button
                 key={metric.id}
@@ -141,8 +150,6 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
                 onClick={() => setMeasure(metric.id)}
                 className={cn(
                   "relative flex flex-col items-start justify-start px-5 py-4 text-left transition-colors outline-none hover:bg-accent focus-visible:bg-accent",
-                  measure === metric.id &&
-                    "after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-foreground",
                 )}
               >
                 <Metric {...metric} />
@@ -154,7 +161,7 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
             >
               <Metric
                 label="Waiting now"
-                value={String(totals.waiting)}
+                value={totals.waiting}
                 note={totals.needs_look ? `${totals.needs_look} need a look` : "none need a look"}
               />
             </Link>
@@ -164,7 +171,8 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
             >
               <Metric
                 label="To collect"
-                value={rupees(totals.unpaid_paise)}
+                value={totals.unpaid_paise / 100}
+                money
                 note={totals.unpaid === 1 ? "1 order not paid" : `${totals.unpaid} orders not paid`}
               />
             </Link>
@@ -260,7 +268,7 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
                       <span className="shrink-0 font-medium tabular-nums">{part.qty} sold</span>
                     </p>
                     <span
-                      className="mt-1.5 block h-1.5 rounded-full bg-brand"
+                      className="mt-1.5 block h-1.5 origin-left animate-grow rounded-full bg-brand transition-[width] duration-400 ease-out"
                       style={{ width: `${(part.qty / most) * 100}%` }}
                       aria-hidden="true"
                     />
@@ -336,12 +344,29 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
   );
 }
 
-function Metric(props: { label: string; value: string; note: string }) {
+function Metric(props: { label: string; value: number | string; money?: boolean; note: string }) {
   return (
     <>
       <span className="block text-[0.8125rem] text-muted-foreground">{props.label}</span>
-      <span className="mt-1.5 block text-2xl leading-tight font-semibold tracking-tight">
-        {props.value}
+      <span className="mt-1 flex h-9 items-center text-2xl leading-none font-semibold tracking-tight tabular-nums">
+        {typeof props.value === "string" ? (
+          props.value
+        ) : (
+          <NumberFlow
+            value={props.value}
+            locales="en-IN"
+            format={
+              props.money
+                ? {
+                    style: "currency",
+                    currency: "INR",
+                    maximumFractionDigits: 2,
+                    trailingZeroDisplay: "stripIfInteger",
+                  }
+                : undefined
+            }
+          />
+        )}
       </span>
       <span className="mt-1 block text-[0.8125rem] text-muted-foreground">{props.note}</span>
     </>

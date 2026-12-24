@@ -11,6 +11,9 @@ importers:
       '@fontsource-variable/google-sans':
         specifier: ^5.3.5
         version: 5.3.5
+      '@formkit/auto-animate':
+        specifier: 0.11.0
+        version: 0.11.0
       '@number-flow/react':
         specifier: ^0.6.2
         version: 0.6.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -111,6 +114,9 @@ packages:
 
   '@fontsource-variable/google-sans@5.3.5':
     resolution: {integrity: sha512-EmTDQunM1hdxW7CgFV+CDLw13e+qWyyTx0lC7jNHIZFHdMdd6r5HfufJQvw4BTukE+vb7qLb+ngQVrC4nhb6Kw==}
+
+  '@formkit/auto-animate@0.11.0':
+    resolution: {integrity: sha512-UgxBCHi9eh+PvDbuh+E8tLuqIjhewypZ6ueDFSu8cf3BjdGmTUcrt0AGQzKzoZ/TADlX0vS1xQftZpKx084Wpw==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -1878,6 +1884,8 @@ snapshots:
   '@floating-ui/utils@0.2.13': {}
 
   '@fontsource-variable/google-sans@5.3.5': {}
+
+  '@formkit/auto-animate@0.11.0': {}
 
   '@img/colour@1.1.0':
     optional: true

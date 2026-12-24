@@ -83,7 +83,11 @@ export function SignIn(props: {
 
   const bad = { "aria-describedby": error ? `${id}-error` : undefined };
   return (
-    <form noValidate onSubmit={submit} className="rounded-2xl bg-card p-4 shadow-card short:py-2.5">
+    <form
+      noValidate
+      onSubmit={submit}
+      className="rounded-2xl bg-bubble p-4 shadow-card short:py-2.5"
+    >
       <div key={sent ? "code" : "phone"} className="animate-in duration-300 fade-in-0">
         <h2 className="font-semibold">
           {sent ? "Enter your code" : props.waiting ? "Sign in to send it" : "Sign in to order"}

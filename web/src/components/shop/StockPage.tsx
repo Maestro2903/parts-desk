@@ -1,5 +1,6 @@
 "use client";
 
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import { ArrowDown, ArrowUp, ChevronRight, Download, Plus, Upload, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -222,12 +223,13 @@ function Stock() {
         )}
       </PageBar>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2.5 lg:px-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 min-h-14 border-b px-3 py-1.5 lg:px-4">
         <div
           role="group"
           aria-label="Stock level"
-          className="flex rounded-lg bg-muted p-0.5 max-sm:w-full"
+          className="relative flex rounded-lg bg-muted p-0.5 max-sm:w-full"
         >
+          <Glide className="rounded-md bg-card shadow-control" />
           {levels.map(([id, label]) => (
             <button
               key={id}
@@ -235,8 +237,8 @@ function Stock() {
               aria-pressed={level === id}
               onClick={() => view.set({ level: id === "all" ? null : id })}
               className={cn(
-                "h-8 rounded-md px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:px-1.5",
-                level === id && "bg-card text-foreground shadow-control",
+                "relative h-8 rounded-md px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:px-1.5",
+                level === id && "text-foreground",
               )}
             >
               {label}
@@ -350,7 +352,10 @@ function Stock() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              key={`${level} ${category} ${by} ${up} ${page}`}
+              className="animate-in duration-200 fade-in-0"
+            >
               {rows.map((part, index) => {
                 const { label } = CATEGORIES[part.category];
                 return (
@@ -521,7 +526,9 @@ function Cell(props: {
           props.className,
         )}
       >
-        {props.shown}
+        <span key={props.shown} className="inline-block animate-count">
+          {props.shown}
+        </span>
       </button>
     );
   }

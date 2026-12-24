@@ -92,7 +92,7 @@ export function BillsPage() {
           </>
         )}
       </PageBar>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2.5 lg:px-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 min-h-14 border-b px-3 py-1.5 lg:px-4">
         <SearchBox
           value={search}
           onChange={(text) => {
@@ -186,7 +186,7 @@ export function BillsPage() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody key={`${kind} ${month} ${page}`} className="animate-in duration-200 fade-in-0">
               {found.bills.map((bill) => (
                 <tr
                   key={bill.id}

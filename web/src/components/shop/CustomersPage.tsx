@@ -64,7 +64,7 @@ function List() {
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2.5 lg:px-4">
+      <div className="flex shrink-0 items-center gap-2 min-h-14 border-b px-3 py-1.5 lg:px-4">
         <SearchBox
           value={search}
           onChange={(text) => {
@@ -133,7 +133,7 @@ function List() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody key={`${owes} ${page}`} className="animate-in duration-200 fade-in-0">
               {found.customers.map((customer, index) => (
                 <tr
                   key={customer.id}

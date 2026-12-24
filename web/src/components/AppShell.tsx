@@ -1,5 +1,6 @@
 "use client";
 
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import {
   Bell,
@@ -48,6 +49,7 @@ import {
   type Me,
   type Part,
 } from "@/lib/api";
+
 import { CHAT_URL } from "@/lib/site";
 
 type App = {
@@ -236,11 +238,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex h-dvh flex-col lg:flex-row">
         <aside
           aria-label="Sidebar"
-          className="hidden w-56 shrink-0 flex-col overflow-hidden p-3 transition-[width] duration-200 ease-out lg:flex mini:w-[3.75rem]"
+          className="hidden w-56 shrink-0 flex-col overflow-hidden px-3 py-2 transition-[width] duration-300 ease-out lg:flex mini:w-[3.75rem]"
         >
           <Link
             href="/shop"
-            className="flex h-10 shrink-0 items-center gap-2.5 rounded-lg px-1 text-[0.9375rem] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-14 shrink-0 items-center gap-2.5 rounded-lg px-1 text-[0.9375rem] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Logo className="size-7 shrink-0" />
             <span className="mini:hidden">Parts Desk</span>
@@ -250,16 +252,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setMenu(true)}
               aria-label="Go to"
-              className="mt-3 flex h-9 shrink-0 items-center gap-2.5 rounded-lg bg-card px-2.5 text-muted-foreground shadow-control transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="my-2 flex h-10 shrink-0 items-center gap-2.5 rounded-lg bg-card px-2.5 text-muted-foreground shadow-control transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Search className="size-4 shrink-0" aria-hidden="true" />
               <span className="mini:hidden">Go to</span>
               <Kbd className="ml-auto mini:hidden">⌘K</Kbd>
             </button>
           </Hint>
-          <nav aria-label="Main">
+          <nav aria-label="Main" className="relative">
+            <Glide className="rounded-lg bg-card shadow-card" />
             {NAV.map((group) => (
-              <div key={group.heading} className="mt-5 mini:mt-3 mini:border-t mini:pt-3">
+              <div
+                key={group.heading}
+                className="mt-3 not-first-of-type:mt-5 mini:mt-3 mini:border-t mini:pt-3"
+              >
                 <h2 className="mb-1 px-2.5 text-xs font-medium text-muted-foreground mini:sr-only">
                   {group.heading}
                 </h2>
@@ -275,9 +281,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           <Link
                             href={item.href}
                             aria-current={path === item.href ? "page" : undefined}
+
                             className={cn(
                               "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                              path === item.href && "bg-card text-foreground shadow-card",
+                              path === item.href && "text-foreground",
                             )}
                           >
                             <item.icon className="size-4 shrink-0" aria-hidden="true" />
@@ -313,7 +320,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="mini:sr-only">Customer chat</span>
               </a>
             </Hint>
-            <div className="flex border-t pt-2 mini:flex-col">
+            <div className="flex h-14 items-center border-t mini:h-auto mini:flex-col mini:pt-2">
               <Hint label="Your account">
                 <Link
                   href="/shop/account"
@@ -349,13 +356,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-card lg:my-2 lg:mr-2 lg:rounded-xl lg:shadow-card">
-          {closed ? <Closed /> : children}
+          {/* A new page fades in. The menus around it stay still. */}
+          <div key={path} className="h-full animate-in duration-200 ease-out fade-in-0">
+            {closed ? <Closed /> : children}
+          </div>
         </div>
 
         <nav
           aria-label="Main"
-          className="flex shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
+          className="relative flex shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
+          <Glide className="border-t-2 border-foreground" />
           {(me ? pages : NAV.flatMap((group) => group.items))
             .filter((item) => !item.extra)
             .map((item) =>
@@ -369,7 +380,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   href={item.href}
                   aria-current={path === item.href ? "page" : undefined}
                   className={cn(
-                    "flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted-foreground outline-none focus-visible:bg-accent",
+                    "relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted-foreground transition-colors duration-200 outline-none focus-visible:bg-accent",
                     path === item.href && "text-foreground",
                   )}
                 >
@@ -428,7 +439,7 @@ function Count({ n, word }: { n: number; word: string }) {
   if (!n) return null;
   return (
     <>
-      <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
+      <span key={n} className="ml-auto animate-count text-[0.8125rem] tabular-nums mini:sr-only">
         {n}
         <span className="sr-only"> {word}</span>
       </span>

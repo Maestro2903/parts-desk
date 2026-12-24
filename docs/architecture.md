@@ -115,6 +115,33 @@ The same number always opens the same orders. Without Twilio's keys the code is 
 only a demo and proves nothing, so each sign-in starts empty and can't see orders made earlier with that number. Demo sign-ins
 stop working once Twilio is set up.
 
+## The two sites
+
+Everything a page shows comes from the backend through `lib/api.ts`. The pages hold no prices or rules of their own.
+
+```mermaid
+flowchart LR
+  subgraph Orders page
+    list["List<br/>OrdersPage"] --> sheet["Order<br/>OrderSheet"]
+    list --> side["Messages and history<br/>SidePanel"]
+  end
+  sheet -- "change, with the version it saw" --> api["Backend"]
+  side -- "message to the customer" --> api
+  api -- "the order as it is now" --> list
+```
+
+- **New orders.** The orders page asks for news every 10 seconds, and stops after 10 minutes without a mouse or key, so the
+  database can sleep.
+- **Changes.** After each change the page shows the order the backend sent back. If someone else changed it first, the page loads
+  the latest one and says so.
+- **Screen sizes.** From 1440 px the list, the order and the messages are side by side. Below that the messages open in place of the
+  order, and on phones each is its own screen. The chat has the parts list beside it on wide screens and in a drawer on
+  small ones.
+- **Lines.** On computers, the bars above and below each column are 56 px (`h-14`), so they form one line across the page.
+- **Movement.** Colours, speeds and curves are in `globals.css`. `Glide` slides the highlight of tabs and menus, and `useRows` moves list
+  rows to their new place. All of it stops for people who ask their device for less motion.
+- **Keyboard.** The focus ring appears for people using Tab, and stays hidden after a mouse click (`FocusMode`).
+
 ## Data
 
 About 25 tables, made by the numbered files in `api/app/migrations`.

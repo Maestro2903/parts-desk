@@ -1,5 +1,6 @@
 "use client";
 
+import { useRows } from "@/lib/rows";
 import { ChevronRight, Copy } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -13,6 +14,7 @@ import { loadAlerts, startPhoneAlerts, testAlert, when, type Alerts } from "@/li
 const said = (error: unknown, or: string) => (error instanceof Error ? error.message : or);
 
 export function AlertsPage() {
+  const rows = useRows();
   const { setProblems, can } = useApp();
   const [state, setState] = useState<Alerts | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +60,10 @@ export function AlertsPage() {
                     : `${state.now.length} things need your attention`}
               </h2>
               {state.now.length > 0 && (
-                <ul className="mt-5 divide-y overflow-hidden rounded-xl bg-card shadow-card">
+                <ul
+                  ref={rows}
+                  className="mt-5 divide-y overflow-hidden rounded-xl bg-card shadow-card"
+                >
                   {state.now.map((alert) => (
                     <li key={alert.id}>
                       <Link

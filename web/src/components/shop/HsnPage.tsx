@@ -1,5 +1,7 @@
 "use client";
 
+import { useRows } from "@/lib/rows";
+import { Glide } from "@/components/Glide";
 import { cn } from "cn";
 import { Check, ChevronDown, Copy } from "lucide-react";
 import Link from "next/link";
@@ -105,7 +107,8 @@ export function HsnPage() {
     <div className="flex h-full flex-col">
       <PageBar title="HSN codes" />
       <div className="shrink-0 border-b px-3 lg:px-4">
-        <div role="group" aria-label="Show" className="flex gap-1">
+        <div role="group" aria-label="Show" className="relative flex gap-1">
+          <Glide className="z-10 border-b-2 border-foreground" />
           {tabs.map(([id, label, count]) => (
             <button
               key={id}
@@ -113,8 +116,8 @@ export function HsnPage() {
               aria-pressed={tab === id}
               onClick={() => setTab(id)}
               className={cn(
-                "-mb-px h-11 border-b-2 border-transparent px-3 font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                tab === id && "border-foreground text-foreground",
+                "tab-box -mb-px h-12 px-3 font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground lg:h-14",
+                tab === id && "text-foreground",
               )}
             >
               {label}
@@ -172,6 +175,7 @@ function ToCheck(props: {
   const groups = useMemo(() => grouped(found.parts), [found]);
   const ready = groups.filter((group) => group.to);
   const count = ready.reduce((sum, group) => sum + group.parts.length, 0);
+  const rows = useRows();
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
@@ -208,7 +212,7 @@ function ToCheck(props: {
         )}
       </div>
       {groups.length > 0 && (
-        <ul className="mt-6 divide-y rounded-2xl shadow-card">
+        <ul ref={rows} className="mt-6 divide-y rounded-2xl shadow-card">
           {groups.map((group) => (
             <Suggestion key={group.key} group={group} busy={busy} save={save} />
           ))}
@@ -307,7 +311,7 @@ function Suggestion({ group, busy, save }: { group: Group; busy: boolean; save: 
         )}
       </div>
       {open && (
-        <ul className="mt-3 divide-y border-t">
+        <ul className="mt-3 animate-rise divide-y border-t">
           {parts.map((part) => (
             <li key={part.id} className="flex items-center gap-4 py-2">
               <span className="min-w-0 flex-1 leading-snug wrap-anywhere">{part.name}</span>

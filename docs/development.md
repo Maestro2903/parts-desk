@@ -50,7 +50,7 @@ api/app/
 web/src/
   proxy.ts       which address shows what
   app/           pages
-  components/    shop/ is the staff side
+  components/    shop/ is the staff side, chat/ the customer side, ui/ comes from shadcn/ui
   lib/api.ts     every call to the backend, with its types
 evals/           test messages and scripts that score them
 keepalive/       the Cloudflare Worker
@@ -78,8 +78,9 @@ passwords and short stock. Install the tool with `npm install -g postman-cli`. I
 Razorpay and uploads nothing.
 
 The browser tests in `web/e2e` build the site, start it with a clean shop on ports 8090 and 4390, and use it like a customer and like
-staff. Get the browser once with `pnpm exec playwright install chromium --only-shell`. They don't look at the design, so click through
-a changed page yourself too, on a phone width and in dark mode.
+staff. Get the browser once with `pnpm exec playwright install chromium --only-shell`. They measure that nothing overlaps from
+320 to 2560 px, that the bars of the orders page line up, and that movement stops when someone asks for less. They can't tell
+whether a page looks good, so click through a changed page yourself too, on a phone width and in dark mode.
 
 GitHub runs the same checks on every pull request.
 
@@ -89,6 +90,9 @@ GitHub runs the same checks on every pull request.
 
 **Change the database.** Add the next numbered file to `migrations`. It runs once, when the server starts. Never edit a file that
 has already run on the live database.
+
+**Change a staff page.** Keep the bars at the top and bottom 56 px high (`h-14`). Tabs over a line use the `tab-box` style with a
+`Glide` in the same group. Never give two neighbours in JSX the same `key`, or React leaves the old one on the page.
 
 **Add a staff route.** Give it the narrowest role in its signature (`Sell`, `Stock`, `Parts` and so on in `main.py`), add its call to
 `web/src/lib/api.ts`, and test that a role without access gets a 403.

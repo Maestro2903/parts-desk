@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@fontsource-variable/google-sans": "^5.3.5",
+    "@formkit/auto-animate": "0.11.0",
     "@number-flow/react": "^0.6.2",
     "@shadcn/react": "^0.3.1",
     "class-variance-authority": "^0.7.1",

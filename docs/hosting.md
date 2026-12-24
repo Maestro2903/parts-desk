@@ -39,4 +39,5 @@ service, texts you a test code and saves three settings in `.env`. Copy `TWILIO_
 use the chat. In December 2026 one text to India cost $0.083, and Twilio adds $0.05 for each successful sign-in.
 
 Razorpay's webhook address and secret are on the Bill setup page, and the WhatsApp page walks through connecting a number. Set
-`SAMPLE_HISTORY=false` and `SHOW_CODES=false` before the first start if this is for a real shop.
+`SAMPLE_HISTORY=false` and `SHOW_CODES=false` before the first start if this is for a real shop. The first one adds invented past
+orders, and also refills stock a day after it was last sold.

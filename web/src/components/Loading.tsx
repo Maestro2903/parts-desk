@@ -49,20 +49,21 @@ export function QueueLoading({ label, rows = 7 }: { label: string; rows?: number
 export function OrderLoading() {
   return (
     <div
-      className="mx-auto w-full max-w-2xl px-4 py-5 sm:px-7 sm:py-7"
+      className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-6"
       role="status"
       aria-label="Loading order"
     >
-      <div className="flex items-center justify-between">
-        <Skeleton className="h-7 w-36" />
-        <Skeleton className="h-6 w-24" />
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="space-y-2">
+          <Skeleton className="h-5 w-36" />
+          <Skeleton className="h-3.5 w-44" />
+        </div>
+        <div className="flex gap-2">
+          <Skeleton className="h-8 w-36" />
+          <Skeleton className="h-8 w-40" />
+        </div>
       </div>
-      <Skeleton className="mt-3 h-3.5 w-64 max-w-full" />
-      <div className="mt-4 flex gap-2">
-        <Skeleton className="h-8 w-36" />
-        <Skeleton className="h-8 w-40" />
-      </div>
-      <div className="mt-6 rounded-2xl shadow-card">
+      <div className="mt-5 rounded-2xl shadow-card">
         {[0, 1, 2].map((i) => (
           <div key={i} className="border-b px-4 py-4 sm:px-5">
             <Skeleton className="h-3 w-40" />

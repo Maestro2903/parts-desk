@@ -33,8 +33,11 @@
   --brand: #0b6b50;
   --look: #96510a;
   --look-soft: #fdf3e2;
-  --thread: #f6f8f7;
-  --doodle: #dfe6e3;
+  /* Behind a chat: a soft tint from top to bottom, with bike parts drawn faintly over it. */
+  --thread: #eef3f0;
+  --thread-end: #f5f3ec;
+  --doodle: rgb(20 60 45 / 0.075);
+  --bubble: #ffffff;
   --sent: #d6f0e3;
   --bone: #e6eae8;
   /* The bill: white while it waits, the yellow copy once confirmed */
@@ -46,6 +49,7 @@
   --lift-card:
     0 0 0 1px var(--edge), 0 1px 2px -1px rgb(18 28 24 / 0.08), 0 2px 4px rgb(18 28 24 / 0.04);
   --lift-control: 0 0 0 1px rgb(18 28 24 / 0.12), 0 1px 2px rgb(18 28 24 / 0.08);
+  --lift-bubble: 0 1px 1px rgb(18 40 30 / 0.07), 0 1px 3px rgb(18 40 30 / 0.07);
   --lift-flyout:
     0 0 0 1px var(--edge), 0 4px 8px rgb(18 28 24 / 0.06), 0 12px 32px rgb(18 28 24 / 0.12);
 }
@@ -75,18 +79,23 @@
   --brand: #4cc38a;
   --look: #f2b04d;
   --look-soft: #291f0f;
-  --thread: #0d0d0d;
-  --doodle: #191919;
-  --sent: #123d2d;
+  --thread: #0c100e;
+  --thread-end: #0b0b0c;
+  --doodle: rgb(255 255 255 / 0.045);
+  --bubble: #1e2120;
+  --sent: #17503a;
   --bone: #242424;
   --paper: #f3df8a;
   --edge: rgb(255 255 255 / 0.09);
   --lift-card: 0 0 0 1px var(--edge);
   --lift-control: 0 0 0 1px rgb(255 255 255 / 0.13);
+  --lift-bubble: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
   --lift-flyout: 0 0 0 1px rgb(255 255 255 / 0.12), 0 16px 40px rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
+  /* Wide enough for the list, the order and the chat side by side. */
+  --breakpoint-desk: 90rem;
   --font-sans: "Google Sans Variable", system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -112,6 +121,8 @@
   --color-ring: var(--ring);
   --color-thread: var(--thread);
   --color-sent: var(--sent);
+  --color-bubble: var(--bubble);
+  --shadow-bubble: var(--lift-bubble);
   --color-paper: var(--paper);
   --color-rule: var(--rule);
   --color-ink: var(--ink);
@@ -128,6 +139,7 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --animate-rise: rise 320ms var(--ease-out) both;
   --animate-bubble: bubble 380ms var(--ease-out) both;
+  --animate-grow: grow 500ms var(--ease-out) backwards;
   --animate-count: count 220ms var(--ease-out);
   --animate-skeleton: skeleton 2s -1s infinite linear;
 }
@@ -137,23 +149,47 @@
   mask-image: linear-gradient(#000 calc(100% - 1.25rem), #0000);
 }
 
+/* A tab over an underline. Its hover and focus box stops short of the line, so they never touch. */
+@utility tab-box {
+  position: relative;
+  isolation: isolate;
+  outline: none;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0.375rem 0;
+    z-index: -1;
+    border-radius: var(--radius-lg);
+    transition:
+      background-color 150ms,
+      box-shadow 150ms;
+  }
+  @media (hover: hover) {
+    &:hover::before {
+      background: var(--accent);
+    }
+  }
+  &:focus-visible::before {
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+}
+
 @utility scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--input) transparent;
 }
 
-/* Nuts, washers and springs, drawn faintly behind the chat. */
 @utility thread {
   position: relative;
   isolation: isolate;
-  background: var(--thread);
+  background: linear-gradient(var(--thread), var(--thread-end));
   &::before {
     content: "";
     position: absolute;
     inset: 0;
     z-index: -1;
     background: var(--doodle);
-    mask: url("/thread.svg") 0 0 / 200px;
+    mask: url("/thread.svg") 0 0 / 420px;
   }
 }
 
@@ -214,6 +250,11 @@
     transform: translateY(14px) scale(0.94);
   }
 }
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
 @keyframes count {
   from {
     opacity: 0;
@@ -264,5 +305,13 @@
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation: none;
+  }
+}
+
+/* See FocusMode. Boxes you type in keep their ring. */
+[data-mouse] :focus-visible:not(input, textarea, select) {
+  --tw-ring-shadow: 0 0 #0000;
+  &::before {
+    box-shadow: none;
   }
 }

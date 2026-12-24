@@ -34,7 +34,7 @@ export function Extras(props: {
     );
   }
   return (
-    <div className="flex flex-wrap gap-x-6 gap-y-2 border-b px-4 py-3 sm:px-5">
+    <div className="space-y-1.5 border-b px-4 py-3 sm:px-5">
       {props.discounts ? (
         <Amount
           key={`off-${order.version}`}
@@ -46,8 +46,9 @@ export function Extras(props: {
         />
       ) : (
         discount > 0 && (
-          <p className="flex h-9 items-center text-[0.8125rem] text-muted-foreground tabular-nums">
-            Discount {rupees(discount)}
+          <p className="flex h-9 items-center justify-between gap-4 tabular-nums">
+            <span className="text-muted-foreground">Discount</span>
+            <span className="font-medium">-{rupees(discount)}</span>
           </p>
         )
       )}
@@ -78,7 +79,7 @@ function Amount(props: {
     if (Number.isFinite(paise) && paise !== props.paise) props.onSave(paise);
   };
   return (
-    <label className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+    <label className="flex items-center justify-between gap-4 text-muted-foreground">
       {props.label}
       <span className="flex h-9 items-center rounded-lg bg-muted px-2.5 text-foreground focus-within:bg-card focus-within:ring-2 focus-within:ring-ring">
         ₹
@@ -93,7 +94,7 @@ function Amount(props: {
           }}
           onBlur={save}
           onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
-          className="w-16 bg-transparent pl-1 text-base tabular-nums outline-none sm:text-sm"
+          className="w-20 bg-transparent pl-1 text-right text-base font-medium tabular-nums outline-none sm:text-sm"
         />
       </span>
     </label>

@@ -40,7 +40,7 @@ export function BulkBar(props: {
     <div
       role="region"
       aria-label="Change the ticked parts"
-      className="absolute bottom-16 left-1/2 z-20 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-popover p-2 shadow-flyout"
+      className="absolute bottom-16 animate-rise left-1/2 z-20 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-popover p-2 shadow-flyout"
     >
       <p className="px-2 font-medium tabular-nums" aria-live="polite">
         {many} ticked
