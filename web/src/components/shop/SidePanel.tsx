@@ -96,6 +96,7 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   submitted: () => "Drafted from the chat",
   flagged: (event) => event.after?.reason ?? "Marked for a look",
   edited: (event) => `Changed the order, now ${rupees(event.after?.total_paise ?? 0)}`,
+  taken: () => "Took the order in person",
   offered: (event) => `Offered what is in stock, ${rupees(event.after?.total_paise ?? 0)}`,
   offer_yes: (event) => `Agreed to what is in stock, ${rupees(event.after?.total_paise ?? 0)}`,
   offer_wait: () => "Chose to wait for the stock",

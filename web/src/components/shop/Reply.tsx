@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { writeToCustomer, type ShopOrder } from "@/lib/api";
+import { cannotWrite, writeToCustomer, type ShopOrder } from "@/lib/api";
 
 /** Common questions, in the language the customer writes in. */
 const READY: { label: string; en: string; ta: string; hi: string }[] = [
@@ -48,7 +48,7 @@ export function Reply({ order, onSent }: { order: ShopOrder; onSent: () => Promi
   if (!order.can_write) {
     return (
       <p className="border-t px-4 py-3 text-[0.8125rem] text-muted-foreground">
-        They last wrote over 24 hours ago, so WhatsApp won't deliver a message. Call them instead.
+        {cannotWrite(order)} {order.customer_phone ? "Call them instead." : ""}
       </p>
     );
   }

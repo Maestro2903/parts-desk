@@ -394,7 +394,7 @@ function Stock() {
                         <StockLevel
                           qty={part.stock_qty}
                           min={part.min_stock}
-                          className="max-sm:hidden"
+                          className="max-sm:h-5 max-sm:gap-1 max-sm:px-0 max-sm:shadow-none"
                         />
                       </span>
                     </td>

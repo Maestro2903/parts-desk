@@ -359,6 +359,8 @@ class Desk:
     @staticmethod
     def _send(conn: Connection, customer: dict, external_id: str, kind: str, body: str,
               order_id=None, options=(), staff_id=None) -> None:
+        if customer["channel"] == "shop":
+            return  # They have no chat. Staff tell them.
         # The web chat reads replies from this table. WhatsApp replies wait to be delivered.
         status = "sent" if customer["channel"] == "web" else "queued"
         conn.execute("""
@@ -433,6 +435,52 @@ class Desk:
 
     # Staff
 
+    def take_order(self, staff_id, request_id, who: dict, lines: list[dict]) -> dict:
+        """An order someone gave on the phone or at the counter. Staff still approve it."""
+        with self.pool.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                         (who["phone"] or str(request_id),))
+            known = conn.execute("SELECT order_id FROM messages WHERE channel = 'shop' "
+                                 "AND external_id = %s", (str(request_id),)).fetchone()
+            if known:  # the same form sent twice
+                return orders.get_order(conn, known["order_id"])
+            customer_id = who["id"]
+            if customer_id:
+                if not conn.execute("SELECT 1 FROM customers WHERE id = %s",
+                                    (customer_id,)).fetchone():
+                    raise orders.OrderError("That customer was not found.")
+            else:
+                # A number typed into the web chat proves nothing, so it never matches here.
+                # Otherwise a stranger could see this order by leaving someone else's number.
+                old = who["phone"] and conn.execute("""
+                    SELECT id FROM customers WHERE (channel = 'shop' AND phone = %s)
+                       OR (channel = 'whatsapp' AND external_id = %s)
+                    ORDER BY channel DESC, created_at LIMIT 1""",
+                    (who["phone"], who["phone"].lstrip("+"))).fetchone()
+                customer_id = old["id"] if old else conn.execute(
+                    "INSERT INTO customers (channel, external_id, name, phone, is_fake) "
+                    "VALUES ('shop', %s, %s, %s, false) RETURNING id",
+                    (str(uuid4()), who["name"], who["phone"])).fetchone()["id"]
+            parts = {p["id"]: p["name"] for p in conn.execute(
+                "SELECT id::text, name FROM parts WHERE active AND id = ANY(%s::uuid[])",
+                ([x["part_id"] for x in lines],))}
+            if any(x["part_id"] not in parts for x in lines):
+                raise orders.OrderError("One of the chosen parts is not in the catalogue.")
+            said = "\n".join(f"{x['qty']} x {parts[x['part_id']]}" for x in lines)
+            message = conn.execute("""
+                INSERT INTO messages (channel, external_id, customer_id, direction, kind, body,
+                                      status)
+                VALUES ('shop', %s, %s, 'in', 'text', %s, 'done') RETURNING id""",
+                (str(request_id), customer_id, said)).fetchone()["id"]
+            order_id = orders.create_order(conn, customer_id, message, [
+                {"raw_text": parts[x["part_id"]], "vehicle": None, "part_id": x["part_id"],
+                 "qty": x["qty"], "method": "staff", "score": 1, "candidates": []}
+                for x in lines], "awaiting_approval")
+            orders.recheck(conn, order_id)
+            orders.log_event(conn, order_id, f"staff:{staff_id}", "taken",
+                             after=orders.snapshot(conn, order_id))
+            return orders.get_order(conn, order_id)
+
     def approve(self, order_id, staff_id, version: int) -> dict:
         with self.pool.connection() as conn:
             order = orders.approve(conn, order_id, staff_id, version)
@@ -474,8 +522,7 @@ class Desk:
     @staticmethod
     def _may_write(order: dict) -> None:
         if not order["can_write"]:
-            raise orders.OrderError("They last wrote over 24 hours ago, so WhatsApp won't deliver "
-                                    "a message. Call them instead.")
+            raise orders.OrderError(orders.cannot_write(order))
 
     def ask_again(self, order_id) -> dict:
         """Repeat the question the customer hasn't answered."""

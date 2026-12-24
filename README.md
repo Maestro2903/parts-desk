@@ -132,6 +132,11 @@ worse from a real customer beside a road. Both models that ran are from ElevenLa
   it. Staff see it on the order, with buttons to call or open WhatsApp.
 - **Writing to them.** Staff can write under an order's messages, or pick a ready-made question in the customer's language.
   The customer's next message goes to staff as the answer and never changes the order. Later messages are read as orders again.
+- **Orders in person.** "New order" on the Orders page is for someone who calls or walks in. It goes through the same
+  approval, stock check and bill. Nothing is sent, since there is no chat, but staff can share the payment link themselves.
+- **What needs work.** "To approve" can show only orders that need a look or whose stock is back, Customers can show only
+  those who owe, and Overview shows the money still to collect.
+- **Names and notes.** Staff can rename a customer, change the number and keep a private note, which shows on their orders.
 - **No answer.** Orders waiting on a question have their own tab. Staff can ask again, or finish the order themselves.
   An alert appears after 30 minutes of silence, and when a customer replies to staff.
 - **Cancelling.** Customers can cancel in the web chat, or by sending just "cancel", until they pay, get a bill or collect the
@@ -237,7 +242,7 @@ cd web && pnpm check && pnpm build
 ```
 
 The whole API can also be tested with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):
-99 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
+107 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
 
 ```sh
 npm install -g postman-cli

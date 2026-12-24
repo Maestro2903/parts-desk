@@ -14,7 +14,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { addPerson, changePerson, loadTeam, when, type NewPassword, type Person } from "@/lib/api";
+import {
+  addPerson,
+  changePerson,
+  loadTeam,
+  renamePerson,
+  when,
+  type NewPassword,
+  type Person,
+} from "@/lib/api";
 
 const says = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
@@ -24,6 +32,7 @@ export function TeamPage() {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [name, setName] = useState("");
   const [made, setMade] = useState<NewPassword | null>(null);
+  const [renaming, setRenaming] = useState<Person | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -96,8 +105,11 @@ export function TeamPage() {
           ) : (
             <ul className="mt-6 divide-y rounded-xl shadow-card">
               {people.map((person) => (
-                <li key={person.id} className="flex flex-wrap items-center gap-2 px-4 py-3">
-                  <div className="mr-auto min-w-0">
+                <li
+                  key={person.id}
+                  className="flex flex-wrap items-center gap-2 px-4 py-3 max-sm:[&>button]:flex-1"
+                >
+                  <div className="mr-auto min-w-0 max-sm:basis-full">
                     <p className="font-medium wrap-anywhere">{person.name}</p>
                     <p className="text-[0.8125rem] text-muted-foreground">
                       {!person.active
@@ -107,6 +119,15 @@ export function TeamPage() {
                           : "Hasn't signed in yet"}
                     </p>
                   </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    aria-label={`Rename ${person.name}`}
+                    onClick={() => setRenaming(person)}
+                  >
+                    Rename
+                  </Button>
                   {person.active && (
                     <Button
                       size="sm"
@@ -142,6 +163,43 @@ export function TeamPage() {
           )}
         </div>
       </main>
+
+      <Dialog open={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg">Rename {renaming?.name}</DialogTitle>
+            <DialogDescription>
+              Their password stays the same. Past orders show the new name too.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const to = String(new FormData(event.currentTarget).get("name")).trim();
+              const person = renaming!;
+              setRenaming(null);
+              void act(async () => void (await renamePerson(person.id, to)));
+            }}
+          >
+            <label className="grid flex-1 gap-1.5 font-medium">
+              New name
+              <input
+                name="name"
+                required
+                minLength={2}
+                maxLength={40}
+                autoComplete="off"
+                defaultValue={renaming?.name}
+                className={field}
+              />
+            </label>
+            <Button type="submit" className="h-10">
+              Save
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={made !== null} onOpenChange={(open) => !open && setMade(null)}>
         <DialogContent className="sm:max-w-md">

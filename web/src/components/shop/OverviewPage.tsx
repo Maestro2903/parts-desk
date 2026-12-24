@@ -139,7 +139,7 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
     <main className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-5xl p-4 sm:p-6">
         <section aria-label="Sales and orders" className="overflow-hidden rounded-2xl shadow-card">
-          <div className="grid grid-cols-2 border-b md:grid-cols-4 md:divide-x">
+          <div className="grid grid-cols-2 border-b lg:grid-cols-5 lg:divide-x">
             {metrics.map((metric) => (
               <button
                 key={metric.id}
@@ -157,7 +157,7 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
             ))}
             <Link
               href="/shop"
-              className="px-5 py-4 transition-colors outline-none hover:bg-accent focus-visible:bg-accent max-md:border-t"
+              className="px-5 py-4 transition-colors outline-none hover:bg-accent focus-visible:bg-accent max-lg:border-t"
             >
               <Metric
                 label="Waiting now"
@@ -165,7 +165,17 @@ function Figures({ data, range }: { data: Summary; range: Range }) {
                 note={totals.needs_look ? `${totals.needs_look} need a look` : "none need a look"}
               />
             </Link>
-            <div className="px-5 py-4 max-md:border-t">
+            <Link
+              href="/shop/payments"
+              className="px-5 py-4 transition-colors outline-none hover:bg-accent focus-visible:bg-accent max-lg:border-t"
+            >
+              <Metric
+                label="To collect"
+                value={rupees(totals.unpaid_paise)}
+                note={totals.unpaid === 1 ? "1 order not paid" : `${totals.unpaid} orders not paid`}
+              />
+            </Link>
+            <div className="px-5 py-4 max-lg:col-span-2 max-lg:border-t">
               <Metric
                 label="Usual time to approve"
                 value={duration(totals.approve_seconds)}

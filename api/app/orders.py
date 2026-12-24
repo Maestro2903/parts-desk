@@ -31,10 +31,11 @@ def log_event(conn: Connection, order_id, actor: str, action: str, before=None, 
          Jsonb(after) if after is not None else None))
 
 
-def create_order(conn: Connection, customer_id, message_id, lines: list[dict]) -> str:
+def create_order(conn: Connection, customer_id, message_id, lines: list[dict],
+                 status: str = "collecting") -> str:
     order_id = conn.execute(
-        "INSERT INTO orders (customer_id, source_message_id) VALUES (%s, %s) RETURNING id",
-        (customer_id, message_id)).fetchone()["id"]
+        "INSERT INTO orders (customer_id, source_message_id, status) VALUES (%s, %s, %s) "
+        "RETURNING id", (customer_id, message_id, status)).fetchone()["id"]
     for position, line in enumerate(lines, 1):
         conn.execute("""
             INSERT INTO order_lines (order_id, position, raw_text, vehicle, part_id, qty,
@@ -123,9 +124,10 @@ def get_order(conn: Connection, order_id) -> dict | None:
                o.person_reasons, o.total_paise, o.version,
                o.discount_paise, o.delivery_paise,
                -- WhatsApp only lets a shop write within a day of the customer's last message.
-               c.channel = 'web' OR EXISTS (
+               c.channel <> 'shop' AND (c.channel = 'web' OR EXISTS (
                    SELECT 1 FROM messages m WHERE m.customer_id = c.id AND m.direction = 'in'
-                   AND m.created_at > now() - interval '24 hours') AS can_write,
+                   AND m.created_at > now() - interval '24 hours')) AS can_write,
+               c.note AS customer_note,
                o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.ready_at,
                o.handed_over_at,
                o.news, c.bill_to,
@@ -139,7 +141,10 @@ def get_order(conn: Connection, order_id) -> dict | None:
     if not order:
         return None
     notes = [r for r in order["person_reasons"] if not r.startswith(LINE_REASONS)]
-    return {**order, "notes": notes, "lines": get_lines(conn, order_id),
+    lines = get_lines(conn, order_id)
+    # Stock may have come since the reasons were written.
+    look = order["needs_person"] and bool(notes or line_reasons(lines))
+    return {**order, "notes": notes, "needs_person": look, "lines": lines,
             **money(conn, order)}
 
 
@@ -148,6 +153,13 @@ SHORT = """EXISTS (
     SELECT 1 FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = o.id
     GROUP BY p.id HAVING sum(l.qty) > CASE WHEN p.active THEN p.stock_qty ELSE 0 END)"""
 
+
+# Staff have something to sort out. Stock may have come since the reasons were written.
+LOOK = f"""(o.status = 'awaiting_approval' AND ({SHORT} OR (o.needs_person AND EXISTS (
+    SELECT 1 FROM unnest(o.person_reasons) r WHERE r NOT LIKE 'Not enough stock:%%'))))"""  # noqa: S608
+# The customer chose to wait, and the parts are here now.
+BACK = f"""(o.status = 'awaiting_approval' AND NOT {SHORT} AND EXISTS (
+    SELECT 1 FROM offers w WHERE w.order_id = o.id AND w.status = 'waiting'))"""  # noqa: S608
 
 # Approved, and no money kept for it yet. `o` is the order.
 UNPAID = """(o.status = 'confirmed' AND o.payable AND NOT EXISTS (
@@ -203,6 +215,13 @@ def recheck(conn: Connection, order_id, more: list[str] | None = None) -> None:
     conn.execute("""
         UPDATE orders SET version = version + 1, needs_person = %s, person_reasons = %s,
                updated_at = now() WHERE id = %s""", (bool(reasons), reasons, order_id))
+
+
+def cannot_write(order: dict) -> str:
+    if order["channel"] == "shop":
+        return "This order was taken in person, so there is no chat. Call them instead."
+    return ("They last wrote over 24 hours ago, so WhatsApp won't deliver a message. "
+            "Call them instead.")
 
 
 def _lock_for_staff(conn: Connection, order_id, version: int,

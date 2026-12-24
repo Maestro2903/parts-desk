@@ -35,11 +35,15 @@ def people(conn: Connection) -> list[dict]:
         WHERE role = 'staff' AND password_hash IS NOT NULL ORDER BY active DESC, name""").fetchall()
 
 
+def _check_name(conn: Connection, name: str, person_id=None) -> None:
+    if conn.execute("SELECT 1 FROM staff WHERE lower(name) = lower(%s) AND active "
+                    "AND id IS DISTINCT FROM %s::uuid", (name, person_id)).fetchone():
+        raise OrderError("Someone on the team already has that name.")
+
+
 def add(conn: Connection, name: str, key: str) -> dict:
     """A new person and their password, which is shown once."""
-    if conn.execute("SELECT 1 FROM staff WHERE lower(name) = lower(%s) AND active",
-                    (name,)).fetchone():
-        raise OrderError("Someone on the team already has that name.")
+    _check_name(conn, name)
     password = _password()
     conn.execute("INSERT INTO staff (name, email, password_hash) VALUES (%s, %s, %s)",
                  (name, f"{uuid4().hex}@staff.invalid", _hash(password, key)))
@@ -54,3 +58,10 @@ def change(conn: Connection, person_id, key: str, active: bool | None) -> dict |
         WHERE id = %s AND role = 'staff' AND password_hash IS NOT NULL RETURNING name""",
         (active, password and _hash(password, key), person_id)).fetchone()
     return row and {"name": row["name"], "password": password}
+
+
+def rename(conn: Connection, person_id, name: str) -> dict | None:
+    _check_name(conn, name, person_id)
+    return conn.execute("""
+        UPDATE staff SET name = %s WHERE id = %s AND role = 'staff' AND password_hash IS NOT NULL
+        RETURNING name, NULL AS password""", (name, person_id)).fetchone()

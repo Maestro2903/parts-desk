@@ -76,6 +76,9 @@ export function OrderSheet(props: {
   const { order, busy } = props;
   const open = order.status === "awaiting_approval";
   const silent = order.status === "collecting";
+  // Taken on the phone or at the counter, so nothing is sent.
+  const inPerson = order.channel === "shop";
+  const told = inPerson ? "" : " and the customer has been told";
   const edits = order.lines.map(asEdit);
   const change = (index: number, patch: Partial<LineEdit>) =>
     props.onSave(edits.map((edit, i) => (i === index ? { ...edit, ...patch } : edit)));
@@ -94,9 +97,15 @@ export function OrderSheet(props: {
             <Status status={order.status} look={order.needs_person} />
           </header>
           <p className="mt-1 text-muted-foreground">
-            {order.customer_name}, {when(order.created_at)}. Writes in {LANGUAGE[order.language]}.
+            {order.customer_name}, {when(order.created_at)}.{" "}
+            {inPerson ? "Taken in person." : `Writes in ${LANGUAGE[order.language]}.`}
           </p>
           <Contact order={order} onWrite={props.onWrite} />
+          {order.customer_note && (
+            <p className="mt-3 rounded-lg bg-muted px-3.5 py-2 whitespace-pre-line wrap-anywhere">
+              {order.customer_note}
+            </p>
+          )}
 
           {silent && (
             <div className="mt-5 rounded-xl bg-muted px-4 py-3">
@@ -276,12 +285,17 @@ export function OrderSheet(props: {
                 ? `The customer hasn't been told. ${props.undelivered} Call them instead.`
                 : null) ??
               (open
-                ? (blocker ?? `The customer is told in ${LANGUAGE[order.language]}.`)
+                ? (blocker ??
+                  (inPerson
+                    ? "Tell the customer yourself."
+                    : `The customer is told in ${LANGUAGE[order.language]}.`))
                 : order.status === "confirmed"
-                  ? `The customer has been told in ${LANGUAGE[order.language]}.`
+                  ? inPerson
+                    ? "Taken in person. Tell the customer yourself."
+                    : `The customer has been told in ${LANGUAGE[order.language]}.`
                   : order.status === "cancelled"
-                    ? `Cancelled: ${order.notes.join(", ")}. The parts are back in stock and the customer has been told.`
-                    : `Declined: ${order.notes.join(", ")}. The customer has been told.`)}
+                    ? `Cancelled: ${order.notes.join(", ")}. The parts are back in stock${told}.`
+                    : `Declined: ${order.notes.join(", ")}${told}.`)}
           </p>
           {silent ? (
             <div className="flex w-full flex-wrap gap-2 sm:w-auto">
@@ -353,7 +367,8 @@ export function OrderSheet(props: {
           <DialogHeader>
             <DialogTitle className="text-lg">Decline order {order.order_no}?</DialogTitle>
             <DialogDescription>
-              The customer is told the shop can't take it. The reason is only for your records.
+              {!inPerson && "The customer is told the shop can't take it. "}The reason is only for
+              your records.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
@@ -379,8 +394,8 @@ export function OrderSheet(props: {
           <DialogHeader>
             <DialogTitle className="text-lg">Cancel order {order.order_no}?</DialogTitle>
             <DialogDescription>
-              Its parts go back in stock and the customer is told. {refundNote(order)} This can't be
-              undone. Choose a reason for your records.
+              Its parts go back in stock{inPerson ? "" : " and the customer is told"}.{" "}
+              {refundNote(order)} This can't be undone. Choose a reason for your records.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
@@ -456,9 +471,11 @@ function Contact({ order, onWrite }: { order: ShopOrder; onWrite: () => void }) 
       ) : (
         <p className="text-[0.8125rem] text-muted-foreground">They haven't left a phone number.</p>
       )}
-      <Button variant="outline" size="sm" onClick={onWrite} className="xl:hidden">
-        Write to them
-      </Button>
+      {order.can_write && (
+        <Button variant="outline" size="sm" onClick={onWrite} className="xl:hidden">
+          Write to them
+        </Button>
+      )}
     </div>
   );
 }

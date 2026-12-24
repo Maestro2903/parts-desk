@@ -1,4 +1,6 @@
 """Each person's own password."""
+import uuid
+
 import pytest
 
 from tests.conftest import STAFF
@@ -64,3 +66,14 @@ def test_the_owner_cannot_be_changed_here(client, db, person):
     owner = db.execute("SELECT id FROM staff WHERE role = 'owner'").fetchone()["id"]
     assert client.post(f"/api/staff/team/{owner}", headers=STAFF,
                        json={"active": False}).status_code == 404
+
+
+def test_a_person_can_be_renamed(client):
+    one, two = (f"{n} {uuid.uuid4().hex[:6]}" for n in ("Asha", "Bala"))
+    for name in (one, two):
+        client.post("/api/staff/team", headers=STAFF, json={"name": name})
+    people = client.get("/api/staff/team", headers=STAFF).json()["people"]
+    path = f"/api/staff/team/{next(p['id'] for p in people if p['name'] == one)}"
+    assert client.post(path, headers=STAFF, json={"name": two.upper()}).status_code == 409
+    r = client.post(path, headers=STAFF, json={"name": f"{one} K"})
+    assert r.json() == {"name": f"{one} K", "password": None}

@@ -214,6 +214,26 @@ class Extras(Decision):
     delivery_paise: int = Field(ge=0, le=10_000_000)
 
 
+class CustomerChange(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    phone: Annotated[str, StringConstraints(max_length=30)] = ""
+    note: Note = ""
+
+
+class TakenLine(BaseModel):
+    part_id: UUID
+    qty: int = Field(ge=1, le=9999)
+
+
+class TakenOrder(BaseModel):
+    """A known customer by ID, or a name for a new one."""
+    id: UUID
+    customer_id: UUID | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] = ""
+    phone: Annotated[str, StringConstraints(max_length=30)] = ""
+    lines: list[TakenLine] = Field(min_length=1, max_length=50)
+
+
 class OfferLine(BaseModel):
     line_id: UUID
     part_id: UUID
@@ -239,8 +259,10 @@ class Person(BaseModel):
 
 
 class PersonChange(BaseModel):
-    """Without `active`, the person gets a new password."""
+    """A new name, or on or off. With neither, the person gets a new password."""
     active: bool | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2,
+                                           max_length=40)] | None = None
 
 
 class Edit(Decision):
@@ -436,13 +458,16 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def send_message(message: NewMessage, d: DeskDep, customer: Customer, after: int = 0):
         return answered(d, customer, after, str(message.id), message.text)
 
-    @app.post("/api/chat/phone")
-    def leave_number(body: Contact, d: DeskDep, customer: Customer, after: int = 0):
+    def phone_in(text: str) -> str | None:
         try:
-            phone = as_phone(body.phone) if body.phone.strip() else None
+            return as_phone(text) if text.strip() else None
         except ValueError as error:
             raise HTTPException(409, "Enter a 10-digit mobile number, or one that starts with + "
                                      "and the country code.") from error
+
+    @app.post("/api/chat/phone")
+    def leave_number(body: Contact, d: DeskDep, customer: Customer, after: int = 0):
+        phone = phone_in(body.phone)
         with d.pool.connection() as conn:
             conn.execute("UPDATE customers SET phone = %s WHERE id = %s", (phone, customer["id"]))
         return conversation(d, {**customer, "phone": phone}, after)
@@ -784,9 +809,26 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.get("/api/staff/customers")
     def customers(d: DeskDep, user: Staff, search: Annotated[str, Query(max_length=60)] = "",
                   page: Annotated[int, Query(ge=1, le=10000)] = 1,
-                  size: Annotated[int, Query(ge=1, le=100)] = 25):
+                  size: Annotated[int, Query(ge=1, le=100)] = 25, owes: bool = False):
         with d.pool.connection() as conn:
-            return shop.customers(conn, search, page, size)
+            return shop.customers(conn, search, page, size, owes)
+
+    @app.patch("/api/staff/customers/{customer_id}")
+    def change_customer(customer_id: UUID, body: CustomerChange, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            changed = shop.change_customer(conn, customer_id, body.name, phone_in(body.phone),
+                                           body.note)
+        if not changed:
+            raise HTTPException(404, "Customer not found.")
+        return changed
+
+    @app.post("/api/staff/orders", status_code=201)
+    def take_order(body: TakenOrder, d: DeskDep, user: Staff):
+        if not body.customer_id and len(body.name) < 2:
+            raise HTTPException(409, "Enter the customer's name.")
+        return d.take_order(user.id, body.id, {
+            "id": body.customer_id, "name": body.name, "phone": phone_in(body.phone)},
+            [{"part_id": str(x.part_id), "qty": x.qty} for x in body.lines])
 
     @app.get("/api/staff/customers/{customer_id}")
     def customer_orders(customer_id: UUID, d: DeskDep, user: Staff):
@@ -823,7 +865,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.post("/api/staff/team/{person_id}")
     def change_person(person_id: UUID, body: PersonChange, d: DeskDep, user: Owner):
         with d.pool.connection() as conn:
-            changed = team.change(conn, person_id, settings.proxy_secret, body.active)
+            changed = (team.rename(conn, person_id, body.name) if body.name else
+                       team.change(conn, person_id, settings.proxy_secret, body.active))
         if not changed:
             raise HTTPException(404, "That person isn't on the team.")
         return changed
@@ -832,7 +875,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def list_orders(d: DeskDep, user: Staff,
                     status: Literal["awaiting_approval", "collecting", "confirmed", "rejected"]
                     = "awaiting_approval",
-                    only: Literal["all", "to_give", "unpaid"] = "all",
+                    only: Literal["all", "to_give", "unpaid", "look", "back"] = "all",
                     search: Annotated[str, Query(max_length=60)] = "",
                     page: Annotated[int, Query(ge=1, le=10000)] = 1,
                     size: Annotated[int, Query(ge=1, le=100)] = 20):
@@ -841,17 +884,21 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         scope = {"s": shown, "q": shop.like(search),
                  "n": size, "skip": (page - 1) * size}
         to_give = "(o.status = 'confirmed' AND o.payable AND o.handed_over_at IS NULL)"
-        kept = {"all": "true", "to_give": to_give, "unpaid": orders.UNPAID}[only]
+        kept = {"all": "true", "to_give": to_give, "unpaid": orders.UNPAID,
+                "look": orders.LOOK, "back": orders.BACK}[only]
         with d.pool.connection() as conn:
             left = conn.execute(f"""
                 SELECT count(*) FILTER (WHERE {to_give}) AS to_give,
-                       count(*) FILTER (WHERE {orders.UNPAID}) AS unpaid
-                FROM orders o WHERE o.payable""").fetchone()  # noqa: S608
+                       count(*) FILTER (WHERE {orders.UNPAID}) AS unpaid,
+                       count(*) FILTER (WHERE {orders.LOOK}) AS look,
+                       count(*) FILTER (WHERE {orders.BACK}) AS back
+                FROM orders o WHERE o.payable OR o.status = 'awaiting_approval'""").fetchone()  # noqa: S608
             counts = conn.execute("""
                 SELECT CASE status WHEN 'cancelled' THEN 'rejected' ELSE status END AS status,
                        count(*) AS n FROM orders GROUP BY 1""").fetchall()
             rows = conn.execute(f"""
-                SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
+                SELECT o.id::text, o.order_no, c.name AS customer_name, o.status,
+                       {orders.LOOK} AS needs_person,
                        o.reply_waiting, o.news, o.payable, o.ready_at IS NOT NULL AS ready,
                        o.delivery_paise > 0 AS delivery,
                        CASE WHEN o.status <> 'awaiting_approval' THEN NULL

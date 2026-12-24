@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import {
   answerOffer,
   askAgain,
+  cannotWrite,
   draftOffer,
   sendOffer,
   when,
@@ -125,7 +126,9 @@ function Draft({ order, parts, busy, act }: Props) {
 
   return (
     <Card title="Not enough stock">
-      <p>Ask the customer if what you have is okay. Nothing is sent until you press Send.</p>
+      {order.can_write && (
+        <p>Ask the customer if what you have is okay. Nothing is sent until you press Send.</p>
+      )}
       <ul className="mt-3 divide-y rounded-lg bg-card px-3.5">
         {short.map((line) => {
           const offered = draft?.lines.find((item) => item.line_id === line.id);
@@ -196,24 +199,23 @@ function Draft({ order, parts, busy, act }: Props) {
         </p>
       )}
       {!order.can_write && (
-        <p className="mt-3">
-          They last wrote over 24 hours ago, so WhatsApp won't deliver this. Call them instead, then
-          change the parts below.
-        </p>
+        <p className="mt-3">{cannotWrite(order)} Ask them yourself, then change the parts below.</p>
       )}
-      <Button
-        className="mt-3 h-10 w-full sm:w-auto sm:px-5"
-        disabled={busy || !draft || error !== null || !order.can_write}
-        onClick={() =>
-          act(async (now) => {
-            const next = await sendOffer(now, changes, note);
-            toast("Sent to the customer");
-            return next;
-          })
-        }
-      >
-        Send to customer
-      </Button>
+      {order.can_write && (
+        <Button
+          className="mt-3 h-10 w-full sm:w-auto sm:px-5"
+          disabled={busy || !draft || error !== null}
+          onClick={() =>
+            act(async (now) => {
+              const next = await sendOffer(now, changes, note);
+              toast("Sent to the customer");
+              return next;
+            })
+          }
+        >
+          Send to customer
+        </Button>
+      )}
     </Card>
   );
 }

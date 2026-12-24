@@ -253,8 +253,7 @@ class Till:
             if not self.can_pay(conn):
                 raise OrderError("Add a UPI ID or Razorpay in Bill setup first.")
             if not order["can_write"]:
-                raise OrderError("They last wrote over 24 hours ago, so WhatsApp won't deliver "
-                                 "a message. Call them instead.")
+                raise OrderError(orders.cannot_write(order))
             self.tell(conn, order, f"pay:{order_id}:{int(time.time() // 60)}",
                       say("pay", order["language"], total=rupees(order["total_paise"]),
                           link=self.link(order)))

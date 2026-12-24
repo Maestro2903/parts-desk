@@ -22,11 +22,13 @@ import {
 } from "@/components/ui/select";
 import {
   billFile,
+  cannotWrite,
   giveBack,
   handOver,
   keepOrder,
   makeBill,
   markPaid,
+  payPage,
   readyToCollect,
   rupees,
   saveBillTo,
@@ -165,23 +167,26 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
             <Button size="sm" disabled={busy} onClick={() => setTaking(true)}>
               Mark as paid
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || !order.can_write}
-              onClick={() =>
-                act(async (now) => {
-                  const next = await sendPayLink(now);
-                  toast("Payment link sent");
-                  return next;
-                })
-              }
-            >
-              Send payment link
-            </Button>
+            {order.can_write && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  act(async (now) => {
+                    const next = await sendPayLink(now);
+                    toast("Payment link sent");
+                    return next;
+                  })
+                }
+              >
+                Send payment link
+              </Button>
+            )}
+            <ShareLink order={order} />
             {!order.can_write && (
               <p className="basis-full text-[0.8125rem] text-muted-foreground">
-                They last wrote over 24 hours ago, so WhatsApp won't deliver a link. Call them.
+                {cannotWrite(order)} Share the link yourself.
               </p>
             )}
           </div>
@@ -232,9 +237,11 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
                 act(async (now) => {
                   const next = await readyToCollect(now);
                   toast(
-                    now.delivery_paise
-                      ? "The customer knows it's on the way"
-                      : "The customer has been told to come",
+                    now.channel === "shop"
+                      ? "Saved. Tell the customer yourself"
+                      : now.delivery_paise
+                        ? "The customer knows it's on the way"
+                        : "The customer has been told to come",
                   );
                   return next;
                 })
@@ -290,6 +297,39 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+
+/** For customers the app can't write to: staff send the page from their own phone. */
+function ShareLink({ order }: { order: ShopOrder }) {
+  const link = payPage(order);
+  const text = `Order #${order.order_no}, ${rupees(order.total_paise)}: ${link}`;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() =>
+          void navigator.clipboard.writeText(link).then(
+            () => toast("Link copied"),
+            () => toast.error("Couldn't copy the link"),
+          )
+        }
+      >
+        Copy link
+      </Button>
+      {!order.can_write && order.customer_phone && (
+        <Button size="sm" variant="outline" asChild>
+          <a
+            href={`https://wa.me/${order.customer_phone.slice(1)}?text=${encodeURIComponent(text)}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Share on WhatsApp
+          </a>
+        </Button>
+      )}
+    </>
   );
 }
 

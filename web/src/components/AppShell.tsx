@@ -50,6 +50,8 @@ type App = {
   /** Open alerts. */
   problems: number;
   setProblems: (count: number) => void;
+  /** Can open Bill setup and Team. */
+  owner: boolean;
   leave: () => void;
   openMenu: () => void;
 };
@@ -166,10 +168,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setWaiting,
       problems,
       setProblems,
+      owner: me?.owner ?? false,
       leave,
       openMenu: () => setMenu(true),
     }),
-    [parts, everyPart, partsFailed, reloadParts, waiting, problems, leave],
+    [parts, everyPart, partsFailed, reloadParts, waiting, problems, me, leave],
   );
 
   return (

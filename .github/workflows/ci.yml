@@ -19,7 +19,9 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run pytest
-      - run: npm install -g postman-cli@1.104.0
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/postman" postman-cli@1.104.0
+          echo "$RUNNER_TEMP/postman/node_modules/.bin" >> "$GITHUB_PATH"
       - run: uv run python -m tests.postman.run
   image:
     runs-on: ubuntu-latest

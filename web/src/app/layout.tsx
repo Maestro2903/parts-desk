@@ -33,7 +33,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <ThemeProvider attribute="class" disableTransitionOnChange>
           <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
-          <Toaster position="top-center" mobileOffset={{ bottom: 84 }} />
+          <Toaster position="top-center" offset={{ top: 64 }} mobileOffset={{ top: 64 }} />
         </ThemeProvider>
         <noscript>Parts Desk needs JavaScript. Turn it on and reload the page.</noscript>
       </body>

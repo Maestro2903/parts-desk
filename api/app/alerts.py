@@ -88,7 +88,8 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
     if back["n"]:
         add("restocked", "Stock is back for "
             f"{'an order' if back['n'] == 1 else str(back['n']) + ' orders'} that waited",
-            "The customer chose to wait. You can approve it now.",
+            "The customer chose to wait. You can approve it now." if back["n"] == 1
+            else "The customers chose to wait. You can approve them now.",
             f"/shop?order={back['id']}", back["newest"])
     replied = conn.execute("""
         SELECT count(*) AS n, max(m.seq) AS newest,

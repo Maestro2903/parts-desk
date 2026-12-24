@@ -1,3 +1,5 @@
+import { CHAT_URL } from "@/lib/site";
+
 export type ChatMessage = {
   seq: number;
   external_id: string;
@@ -219,7 +221,7 @@ export type Queue = {
   orders: QueueOrder[];
   total: number;
   counts: Partial<Record<OrderStatus, number>>;
-  left: { to_give: number; unpaid: number };
+  left: { to_give: number; unpaid: number; look: number; back: number };
   /** Orders in any tab whose customer answered staff, until someone opens them. */
   replied: { id: string; customer_name: string; news: News }[];
 };
@@ -245,8 +247,12 @@ export type ShopOrder = {
   id: string;
   order_no: number;
   customer_name: string;
-  channel: "web" | "whatsapp";
+  /** "shop" when staff took the order in person. */
+  channel: "web" | "whatsapp" | "shop";
+  /** The key to the customer's payment page. */
+  token: string;
   customer_phone: string | null;
+  customer_note: string;
   /** False once WhatsApp's 24 hours are over. */
   can_write: boolean;
   /** What the agent asked and nobody has answered. */
@@ -288,6 +294,7 @@ export type OrderEvent = {
     | "submitted"
     | "flagged"
     | "edited"
+    | "taken"
     | "offered"
     | "offer_yes"
     | "offer_wait"
@@ -323,6 +330,8 @@ export type Summary = {
   totals: {
     waiting: number;
     needs_look: number;
+    unpaid: number;
+    unpaid_paise: number;
     confirmed: number;
     confirmed_before: number;
     value_paise: number;
@@ -399,6 +408,9 @@ export type ImportResult = {
   changes: { field: string; old: string | number; new: string | number }[];
 };
 export type Customer = {
+  channel: "web" | "whatsapp" | "shop";
+  /** Only staff see it. */
+  note: string;
   id: string;
   name: string;
   phone: string | null;
@@ -556,7 +568,7 @@ export const startPhoneAlerts = () => shop<{ topic: string }>("alerts/phone", "P
 export const testAlert = () => shop<{ ok: true }>("alerts/test", "POST");
 export const loadWhatsApp = () => shop<WhatsAppState>("whatsapp");
 /** Which confirmed orders to list. */
-export type Only = "all" | "to_give" | "unpaid";
+export type Only = "all" | "to_give" | "unpaid" | "look" | "back";
 export const loadQueue = (
   status: OrderStatus,
   search = "",
@@ -594,10 +606,28 @@ export const savePhoto = (id: string, photo: Blob) =>
 export const removePhoto = (id: string) => shop<Part>(`parts/${id}/photo`, "DELETE");
 export const photoUrl = (part: Pick<Part, "id" | "image">, small: boolean) =>
   `/api/parts/${part.id}/photo?v=${part.image}${small ? "&small=true" : ""}`;
-export const loadCustomers = (search: string, page: number, size: number) =>
+export const loadCustomers = (search: string, page: number, size: number, owes = false) =>
   shop<{ customers: Customer[]; total: number }>(
-    `customers?${new URLSearchParams({ search, page: String(page), size: String(size) })}`,
+    `customers?${new URLSearchParams({ search, page: String(page), size: String(size), owes: String(owes) })}`,
   );
+export const changeCustomer = (id: string, to: { name: string; phone: string; note: string }) =>
+  shop<Pick<Customer, "id" | "name" | "phone" | "note">>(`customers/${id}`, "PATCH", to);
+export const takeOrder = (order: {
+  id: string;
+  customer_id: string | null;
+  name: string;
+  phone: string;
+  lines: { part_id: string; qty: number }[];
+}) => shop<ShopOrder>("orders", "POST", order);
+/** The page where the customer pays, and finds the bill afterwards. */
+export const payPage = (order: ShopOrder) => `${CHAT_URL}/bill/${order.token}`;
+/** Why the app can't write to them, or null when it can. */
+export const cannotWrite = (order: ShopOrder) =>
+  order.can_write
+    ? null
+    : order.channel === "shop"
+      ? "This order was taken in person, so there is no chat."
+      : "They last wrote over 24 hours ago, so WhatsApp won't deliver a message.";
 export const loadCustomerOrders = (id: string) =>
   shop<{ orders: CustomerOrder[] }>(`customers/${id}`).then((found) => found.orders);
 export const cancelOrder = (order: ShopOrder, reason: string) =>
@@ -674,6 +704,8 @@ export const addPerson = (name: string) => shop<NewPassword>("team", "POST", { n
 /** Turn someone on or off, or give them a new password when `active` is left out. */
 export const changePerson = (id: string, active?: boolean) =>
   shop<NewPassword>(`team/${id}`, "POST", { active });
+export const renamePerson = (id: string, name: string) =>
+  shop<NewPassword>(`team/${id}`, "POST", { name });
 export const approveOrder = (order: ShopOrder) =>
   shop<ShopOrder>(`orders/${order.id}/approve`, "POST", { version: order.version });
 export const declineOrder = (order: ShopOrder, reason: string) =>

@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { ArrowLeft, MessagesSquare } from "lucide-react";
+import { ArrowLeft, MessagesSquare, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
@@ -9,6 +9,7 @@ import { SearchBox } from "@/components/Catalogue";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { NEWS, PayStatus } from "@/components/shop/Money";
+import { NewOrder } from "@/components/shop/NewOrder";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
 import { Status, StatusTab } from "@/components/shop/Status";
@@ -58,11 +59,50 @@ const says = (error: unknown) =>
 
 const SIZE = 20;
 
+const FILTERS: Partial<Record<OrderStatus, [Only, string][]>> = {
+  awaiting_approval: [
+    ["all", "All"],
+    ["look", "Needs a look"],
+    ["back", "Stock is back"],
+  ],
+  confirmed: [
+    ["all", "All"],
+    ["to_give", "To hand over"],
+    ["unpaid", "Not paid"],
+  ],
+};
+
+const NONE: Partial<Record<Only, string>> = {
+  look: "Nothing needs a look.",
+  back: "Nobody is waiting for parts that have come in.",
+  to_give: "Nothing is waiting to be handed over.",
+  unpaid: "Everyone has paid.",
+};
+
 export function OrdersPage() {
+  const { parts } = useApp();
+  const [taking, setTaking] = useState(false);
+  const [made, setMade] = useState("");
   return (
     <div className="flex h-full flex-col">
-      <PageBar title="Orders" />
-      <OrdersDesk />
+      <PageBar title="Orders">
+        <Button onClick={() => setTaking(true)}>
+          <Plus aria-hidden="true" />
+          New order
+        </Button>
+      </PageBar>
+      <OrdersDesk key={made} />
+      <NewOrder
+        open={taking}
+        onOpenChange={setTaking}
+        parts={parts ?? []}
+        onMade={(order) => {
+          setTaking(false);
+          // The list reads the address when it starts, so it opens on the new order.
+          history.replaceState(null, "", `/shop?order=${order.id}`);
+          setMade(order.id);
+        }}
+      />
     </div>
   );
 }
@@ -88,8 +128,9 @@ function OrdersDesk() {
   const working = useRef(false);
   const asked = useRef(0);
   const newest = useRef<string | null>(null);
-  // Replies already announced, so each one is mentioned once.
-  const told = useRef(new Set<string>());
+  // Replies already announced, so each one is mentioned once. Null until the first list, whose
+  // news is older than this visit and is marked there.
+  const told = useRef<Set<string> | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
   const open = useCallback(async (id: string | null) => {
@@ -116,7 +157,7 @@ function OrdersDesk() {
     async (status: OrderStatus, text: string, at: number) => {
       const turn = ++asked.current;
       try {
-        const kept = status === "confirmed" ? only.current : "all";
+        const kept = FILTERS[status] ? only.current : "all";
         let found = await loadQueue(status, text, at, SIZE, kept);
         // Approving the last order on the last page leaves that page empty.
         if (!found.orders.length && at > 1) {
@@ -133,7 +174,7 @@ function OrdersDesk() {
             // Loading it also marks the reply as read.
             const latest = await loadOrder(reply.id).catch(() => null);
             if (latest && wanted.current === reply.id) setOpened(latest);
-          } else if (!told.current.has(reply.id + reply.news)) {
+          } else if (told.current && !told.current.has(reply.id + reply.news)) {
             toast(NEWS[reply.news].told(reply.customer_name), {
               action: {
                 label: "Open",
@@ -270,6 +311,7 @@ function OrdersDesk() {
   };
 
   const orders = queue?.orders ?? [];
+  const filters = FILTERS[tab];
   const at = orders.findIndex((order) => order.id === selected);
   const next = orders.find((order) => order.id !== selected);
   const approve = () => void act(approveOrder);
@@ -351,20 +393,14 @@ function OrdersDesk() {
             />
           ))}
         </div>
-        {tab === "confirmed" && queue && (
-          <div role="group" aria-label="Show confirmed orders" className="flex gap-1.5 px-3 pt-2.5">
-            {(
-              [
-                ["all", "All", null],
-                ["to_give", "To hand over", queue.left.to_give],
-                ["unpaid", "Not paid", queue.left.unpaid],
-              ] as const
-            ).map(([id, label, count]) => (
+        {filters && queue && (
+          <div role="group" aria-label="Show only" className="flex gap-1.5 px-3 pt-2.5">
+            {filters.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 aria-pressed={shown === id}
-                onClick={() => void switchTab("confirmed", id)}
+                onClick={() => void switchTab(tab, id)}
                 className={cn(
                   "h-8 rounded-full px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                   shown === id &&
@@ -372,7 +408,7 @@ function OrdersDesk() {
                 )}
               >
                 {label}
-                {count !== null && <span className="ml-1.5 tabular-nums">{count}</span>}
+                {id !== "all" && <span className="ml-1.5 tabular-nums">{queue.left[id]}</span>}
               </button>
             ))}
           </div>
@@ -396,11 +432,7 @@ function OrdersDesk() {
               <p className="font-medium">
                 {search
                   ? `Nothing matches "${search}".`
-                  : tab === "confirmed" && shown !== "all"
-                    ? shown === "unpaid"
-                      ? "Everyone has paid."
-                      : "Nothing is waiting to be handed over."
-                    : TABS.find((item) => item.id === tab)?.empty}
+                  : (NONE[shown] ?? TABS.find((item) => item.id === tab)?.empty)}
               </p>
               {search && (
                 <Button variant="outline" onClick={() => setSearch("")}>
@@ -445,7 +477,12 @@ function OrdersDesk() {
                         {NEWS[order.news ?? "replied"].label}
                       </span>
                     ) : order.stock ? (
-                      <span className="pt-0.5 text-[0.8125rem] font-medium text-look">
+                      <span
+                        className={cn(
+                          "pt-0.5 text-[0.8125rem] font-medium",
+                          order.stock === "back" ? "text-brand" : "text-look",
+                        )}
+                      >
                         {STOCK[order.stock]}
                       </span>
                     ) : tab === "confirmed" ? (

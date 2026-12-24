@@ -4,7 +4,7 @@ import re
 
 from psycopg import Connection, sql
 
-from .orders import PHONE, UNPAID
+from .orders import LOOK, PHONE, UNPAID
 from .text import VEHICLES, script_language
 
 CODE = {"brakes": "BRK", "cables": "CBL", "engine": "ENG", "filters": "FLT", "drive": "DRV",
@@ -57,12 +57,14 @@ def like(text: str) -> str:
 def summary(conn: Connection, days: int) -> dict:
     """Totals only, with no customer details, so a visitor may see them too."""
     span = {"d": days}
-    totals = conn.execute("""
+    totals = conn.execute(f"""
         WITH o AS (SELECT *, (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
                           (now() AT TIME ZONE 'Asia/Kolkata')::date AS today
                    FROM orders WHERE status <> 'collecting')
         SELECT count(*) FILTER (WHERE status = 'awaiting_approval') AS waiting,
-               count(*) FILTER (WHERE status = 'awaiting_approval' AND needs_person) AS needs_look,
+               count(*) FILTER (WHERE {LOOK}) AS needs_look,
+               count(*) FILTER (WHERE {UNPAID}) AS unpaid,
+               coalesce(sum(total_paise) FILTER (WHERE {UNPAID}), 0)::bigint AS unpaid_paise,
                count(*) FILTER (WHERE status = 'confirmed' AND day > today - %(d)s) AS confirmed,
                count(*) FILTER (WHERE status = 'confirmed' AND day > today - 2 * %(d)s
                                 AND day <= today - %(d)s) AS confirmed_before,
@@ -75,7 +77,7 @@ def summary(conn: Connection, days: int) -> dict:
                        ORDER BY approved_at - created_at)
                        FILTER (WHERE status = 'confirmed' AND day > today - %(d)s))::int
                    AS approve_seconds
-        FROM o""", span).fetchone()
+        FROM o""", span).fetchone()  # noqa: S608
     series = conn.execute("""
         SELECT d::date AS day, count(o.id) AS confirmed,
                coalesce(sum(o.total_paise), 0)::bigint AS value_paise
@@ -319,19 +321,31 @@ def remove_name(conn: Connection, part_id, name_id: int) -> None:
     conn.execute("DELETE FROM part_aliases WHERE part_id = %s AND id = %s", (part_id, name_id))
 
 
-def customers(conn: Connection, search: str, page: int, size: int) -> dict:
+def customers(conn: Connection, search: str, page: int, size: int, owes: bool = False) -> dict:
     rows = conn.execute(f"""
-        SELECT c.id::text, c.name, {PHONE} AS phone, c.language, count(o.id) AS orders,
-               coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed'), 0)::bigint
-                   AS spent_paise,
+        SELECT c.id::text, c.name, {PHONE} AS phone, c.language, c.channel, c.note,
+               count(o.id) AS orders,
+               coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed' AND NOT {UNPAID}),
+                        0)::bigint AS spent_paise,
                coalesce(sum(o.total_paise) FILTER (WHERE {UNPAID}), 0)::bigint AS owes_paise,
                max(o.created_at) AS last_order, count(*) OVER () AS found
         FROM customers c JOIN orders o ON o.customer_id = c.id AND o.status <> 'collecting'
         WHERE c.name ILIKE %(q)s OR {PHONE} LIKE %(q)s
-        GROUP BY c.id ORDER BY last_order DESC, c.id
+        GROUP BY c.id HAVING NOT %(owes)s OR count(*) FILTER (WHERE {UNPAID}) > 0
+        ORDER BY last_order DESC, c.id
         LIMIT %(n)s OFFSET %(skip)s""",  # noqa: S608
-        {"q": like(search), "n": size, "skip": (page - 1) * size}).fetchall()
+        {"q": like(search), "owes": owes, "n": size, "skip": (page - 1) * size}).fetchall()
     return {"customers": rows, "total": rows[0]["found"] if rows else 0}
+
+
+def change_customer(conn: Connection, customer_id, name: str, phone: str | None,
+                    note: str) -> dict | None:
+    """A WhatsApp customer's number is the one they write from, so it can't be changed."""
+    return conn.execute(f"""
+        UPDATE customers c SET name = %s, note = %s,
+               phone = CASE WHEN channel = 'whatsapp' THEN phone ELSE %s END
+        WHERE id = %s RETURNING id::text, name, {PHONE} AS phone, note""",  # noqa: S608
+        (name, note, phone, customer_id)).fetchone()
 
 
 def customer_orders(conn: Connection, customer_id) -> list[dict]:
