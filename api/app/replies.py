@@ -56,12 +56,22 @@ T = {
         "hi": "दुकान ने ऑर्डर #{no} रद्द कर दिया है।"},
     "pick": {"en": "Choose", "ta": "தேர்வு செய்க", "hi": "चुनिए"},
     "text_only": {
-        "en": "I can only read typed messages for now. "
-              "Please type the part, the bike and how many.",
-        "ta": "இப்போதைக்கு எழுத்து மெசேஜ் மட்டுமே படிக்க முடியும். "
+        "en": "I can't open that here. Please type the part, the bike and how many.",
+        "ta": "அதை இங்கே திறக்க முடியவில்லை. "
               "பாகம், வண்டி, எத்தனை என்று எழுதி அனுப்புங்கள்.",
-        "hi": "अभी मैं सिर्फ़ लिखे हुए मैसेज पढ़ सकता हूँ। "
-              "पार्ट, गाड़ी और कितने चाहिए, लिखकर भेजिए।"},
+        "hi": "वह यहाँ नहीं खुल रहा। पार्ट, गाड़ी और कितने चाहिए, लिखकर भेजिए।"},
+    "not_heard": {
+        "en": "I couldn't hear any words in that. Please record it again or type it.",
+        "ta": "அதில் பேச்சு கேட்கவில்லை. மீண்டும் பதிவு செய்யுங்கள் அல்லது எழுதி அனுப்புங்கள்.",
+        "hi": "उसमें आवाज़ सुनाई नहीं दी। फिर से रिकॉर्ड करें या लिखकर भेजिए।"},
+    "not_seen": {
+        "en": "I couldn't find a part or a list in that photo. "
+              "Please send a clearer one or type it.",
+        "ta": "அந்த போட்டோவில் பாகமோ பட்டியலோ தெரியவில்லை. "
+              "தெளிவான போட்டோ அல்லது எழுதி அனுப்புங்கள்.",
+        "hi": "उस फ़ोटो में पार्ट या लिस्ट नहीं दिखी। साफ़ फ़ोटो या लिखकर भेजिए।"},
+    "understood": {"en": 'I read this as: "{text}"', "ta": 'நான் புரிந்துகொண்டது: "{text}"',
+                   "hi": 'मैंने यह समझा: "{text}"'},
     "trouble": {
         "en": "Sorry, I couldn't read that message. Please send it again in a few minutes.",
         "ta": "மன்னிக்கவும், அந்த மெசேஜைப் படிக்க முடியவில்லை. "

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str = ""
     extract_model: str = "claude-haiku-5-5"
+    # Reads voice notes. Without it, customers are asked to type.
+    elevenlabs_api_key: str = ""
     cf_account_id: str = ""
     cf_ai_token: str = ""
 
@@ -32,6 +34,7 @@ class Settings(BaseSettings):
     messages_per_day: int = 60
     all_messages_per_day: int = 1000
     model_calls_per_day: int = 500
+    media_per_day: int = 100  # voice notes and photos read
     sessions_per_hour_per_ip: int = 20
     wrong_passwords_per_ip: int = 10
 

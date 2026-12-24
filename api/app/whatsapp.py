@@ -8,11 +8,12 @@ from dataclasses import dataclass
 import httpx
 
 from .config import Settings
+from .media import MAX_BYTES
 from .replies import say
 
 log = logging.getLogger("parts_desk")
 
-# Message types that need a person's eyes or ears for now, and how staff see them.
+# Message types that aren't typed, and how staff see them. Only the first two can be read.
 UNREAD = {"audio": ("voice", "Voice note"), "image": ("image", "Photo"),
           "video": ("image", "Video"), "document": ("image", "File"),
           "sticker": ("image", "Sticker"), "location": ("image", "Location"),
@@ -26,6 +27,7 @@ class Incoming:
     name: str
     kind: str
     text: str
+    media_id: str | None = None
 
 
 @dataclass
@@ -74,7 +76,9 @@ def read(payload: dict, phone_number_id: str | None) -> tuple[list[Incoming], li
                 if sender and found:
                     name = names.get(sender) or names.get(m.get("from_user_id")) or sender
                     name = name.replace("\x00", "")[:80]
-                    messages.append(Incoming(m["id"], sender, name, *found))
+                    media = m.get(m["type"]) if m["type"] in ("audio", "image") else None
+                    messages.append(Incoming(m["id"], sender, name, *found,
+                                             (media or {}).get("id")))
             for status in value.get("statuses", []):
                 if status.get("status") == "failed":
                     error = (status.get("errors") or [{}])[0]
@@ -90,6 +94,8 @@ def _content(m: dict) -> tuple[str, str] | None:
         # The ID is the full part name. The visible title is cut short by WhatsApp's limits.
         picked = m["interactive"].get("list_reply") or m["interactive"].get("button_reply") or {}
         text = picked.get("id", "")
+    elif kind == "image" and m["image"].get("caption", "").strip():
+        return "image", m["image"]["caption"].replace("\x00", "").strip()[:1000]
     else:
         return UNREAD.get(kind)  # Reactions and system notices need no answer.
     text = text.replace("\x00", "").strip()[:1000]
@@ -103,7 +109,7 @@ def compose(message: dict, language: str) -> dict:
         return {"type": "text", "text": {"body": message["body"][:4096], "preview_url": False}}
     return {"type": "interactive", "interactive": {
         "type": "list",
-        "body": {"text": message["body"].split("\n")[0][:4096]},
+        "body": {"text": message["body"].split("\n1. ")[0][:4096]},
         "action": {"button": say("pick", language)[:20], "sections": [{
             "title": say("pick", language)[:24],
             "rows": [{"id": name[:200], "title": name.split(" - ")[0][:24],
@@ -177,6 +183,24 @@ class WhatsApp:
                 "typing_indicator": {"type": "text"}})
         except SendFailed as error:
             log.warning("could not mark a message as read: %s", error)
+
+    def fetch(self, media_id: str) -> bytes | None:
+        """Download a voice note or photo. None if it is gone or too large."""
+        if self.sandbox:
+            return None  # The test number can't hand over files.
+        details = self._call("GET", media_id)
+        url = httpx.URL(details.get("url", ""))
+        # Our access token goes with this request, so it may only go to Meta.
+        if url.scheme != "https" or not url.host.endswith((".fbsbx.com", ".facebook.com")):
+            return None
+        if details.get("file_size", 0) > MAX_BYTES:
+            return None
+        try:
+            answer = self.http.get(url)
+            answer.raise_for_status()
+        except httpx.HTTPError as error:
+            raise SendFailed(f"Couldn't download it ({type(error).__name__}).", False) from error
+        return answer.content if len(answer.content) <= MAX_BYTES else None
 
     def number(self) -> dict:
         if self.sandbox:

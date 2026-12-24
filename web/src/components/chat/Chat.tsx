@@ -1,12 +1,24 @@
 "use client";
 
 import { cn } from "cn";
-import { ArrowUp, ChevronRight, Loader2, Package, ReceiptText, RotateCcw } from "lucide-react";
+import {
+  ArrowUp,
+  Camera,
+  ChevronRight,
+  Loader2,
+  Mic,
+  Package,
+  ReceiptText,
+  RotateCcw,
+} from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Bill } from "@/components/Bill";
 import { ChatLine } from "@/components/ChatLine";
 import { ShopPanel, type Tab } from "@/components/chat/ShopPanel";
+import { Recorder } from "@/components/chat/Recorder";
 import { Logo } from "@/components/Logo";
+import { MediaView } from "@/components/MediaView";
+import { shrink } from "@/components/PartPhoto";
 import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,7 +34,10 @@ import {
   ApiError,
   forgetChat,
   hasChat,
+  loadAbilities,
+  loadOwnMedia,
   readMessages,
+  sendMedia,
   sendMessage,
   type ChatMessage,
   type Conversation,
@@ -40,7 +55,7 @@ const EXAMPLES = [
   { lang: "en", name: "English, with a question to answer", text: "Jupiter side mirror 2" },
 ];
 
-type Pending = { id: string; text: string; error: string | null };
+type Pending = { id: string; text: string; file?: Blob; error: string | null };
 
 /** The summary the shop's reply carries. The bill shows the same lines, so only the rest is text. */
 const isSummary = (message: ChatMessage) =>
@@ -71,6 +86,10 @@ export default function Chat() {
   const [tab, setTab] = useState<Tab>("parts");
   // On a phone the panel is a sheet over the chat. On a wide screen it is always there.
   const [sheet, setSheet] = useState(false);
+  const [can, setCan] = useState({ voice: false, photos: false });
+  const [recording, setRecording] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const lastSeq = useRef(0);
@@ -100,6 +119,8 @@ export default function Chat() {
 
   useEffect(() => {
     void refresh().finally(() => setReady(true));
+    // Without an answer the buttons stay hidden, and typing still works.
+    loadAbilities().then(setCan, () => undefined);
     const say = new URLSearchParams(location.search).get("say");
     if (say) {
       setDraft(say.slice(0, 1000));
@@ -131,13 +152,24 @@ export default function Chat() {
   }, [sending]);
 
   // A retry reuses the same ID, so a message that did arrive can't become a second order.
-  const deliver = async (id: string, text: string) => {
-    setPending({ id, text, error: null });
+  const deliver = async (id: string, text: string, file?: Blob) => {
+    setPending({ id, text, file, error: null });
+    setProblem(null);
     try {
-      merge(await sendMessage(lastSeq.current, id, text));
+      merge(
+        await (file
+          ? sendMedia(lastSeq.current, id, file)
+          : sendMessage(lastSeq.current, id, text)),
+      );
       setPending(null);
     } catch (error) {
-      setPending({ id, text, error: error instanceof Error ? error.message : "Not sent." });
+      // A refused file will be refused again, so say why and let them pick another.
+      if (file && error instanceof ApiError && [409, 413].includes(error.status)) {
+        setPending(null);
+        setProblem(error.message);
+        return;
+      }
+      setPending({ id, text, file, error: error instanceof Error ? error.message : "Not sent." });
     }
   };
 
@@ -146,6 +178,15 @@ export default function Chat() {
     if (!clean || pending) return;
     setDraft("");
     void deliver(crypto.randomUUID(), clean);
+  };
+
+  const sendPhoto = async (file: File | undefined) => {
+    if (!file || pending) return;
+    try {
+      void deliver(crypto.randomUUID(), "Photo", await shrink(file));
+    } catch {
+      setProblem("That file can't be opened as a photo. Try another one.");
+    }
   };
 
   const write = (text: string) => {
@@ -229,7 +270,10 @@ export default function Chat() {
                           Which parts do you need?
                         </h2>
                         <p className="mt-2 text-[0.9375rem] text-muted-foreground">
-                          Say the part, the bike and how many, in Tamil, Hindi, English or a mix.
+                          Say the part, the bike and how many, in Tamil, Hindi, English or a mix.{" "}
+                          {can.voice &&
+                            can.photos &&
+                            "You can also record it or send a photo of a list."}{" "}
                           The shop checks every order before it's confirmed.
                         </p>
                         <ul className="mt-6 overflow-hidden rounded-2xl bg-card shadow-card">
@@ -294,6 +338,14 @@ export default function Chat() {
                           >
                             <ChatLine
                               text={text}
+                              media={
+                                message.media && (
+                                  <MediaView
+                                    kind={message.kind === "image" ? "image" : "voice"}
+                                    load={() => loadOwnMedia(message.seq)}
+                                  />
+                                )
+                              }
                               mine={mine}
                               first={first}
                               last={messages[index + 1]?.direction !== message.direction}
@@ -343,7 +395,7 @@ export default function Chat() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => void deliver(pending.id, pending.text)}
+                              onClick={() => void deliver(pending.id, pending.text, pending.file)}
                             >
                               Send again
                             </Button>
@@ -397,7 +449,31 @@ export default function Chat() {
                 send(draft);
               }}
             >
-              <div className="mx-auto flex max-w-3xl items-end gap-1.5 rounded-[1.375rem] bg-muted p-1 pl-4 transition-shadow focus-within:bg-card focus-within:shadow-[0_0_0_1.5px_var(--ring)]">
+              {problem && (
+                <p
+                  role="alert"
+                  className="mx-auto mb-2 max-w-3xl px-2 text-[0.8125rem] text-destructive"
+                >
+                  {problem}
+                </p>
+              )}
+              {recording && (
+                <Recorder
+                  onCancel={() => setRecording(false)}
+                  onError={(message) => {
+                    setRecording(false);
+                    setProblem(message);
+                  }}
+                  onDone={(file) => {
+                    setRecording(false);
+                    void deliver(crypto.randomUUID(), "Voice note", file);
+                  }}
+                />
+              )}
+              <div
+                hidden={recording}
+                className="mx-auto flex max-w-3xl items-end gap-1.5 rounded-[1.375rem] bg-muted p-1 pl-4 transition-shadow focus-within:bg-card focus-within:shadow-[0_0_0_1.5px_var(--ring)] [&[hidden]]:hidden"
+              >
                 <textarea
                   ref={input}
                   value={draft}
@@ -416,15 +492,57 @@ export default function Chat() {
                   }}
                   className="field-sizing-content max-h-36 min-h-9 flex-1 resize-none bg-transparent py-1.5 text-base leading-6 outline-none placeholder:text-muted-foreground"
                 />
-                <Button
-                  type="submit"
-                  size="icon"
-                  aria-label="Send"
-                  disabled={!draft.trim() || pending !== null}
-                  className="rounded-full disabled:opacity-30"
-                >
-                  <ArrowUp className="size-4.5" aria-hidden="true" />
-                </Button>
+                {can.photos && !draft.trim() && (
+                  <>
+                    <input
+                      ref={photoInput}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(event) => {
+                        void sendPhoto(event.target.files?.[0]);
+                        event.target.value = "";
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      aria-label="Send a photo"
+                      disabled={pending !== null}
+                      className="rounded-full"
+                      onClick={() => photoInput.current?.click()}
+                    >
+                      <Camera className="size-4.5" aria-hidden="true" />
+                    </Button>
+                  </>
+                )}
+                {can.voice && !draft.trim() ? (
+                  <Button
+                    type="button"
+                    size="icon"
+                    aria-label="Record a voice note"
+                    disabled={pending !== null}
+                    className="rounded-full disabled:opacity-30"
+                    onClick={() => {
+                      setProblem(null);
+                      if (navigator.mediaDevices && "MediaRecorder" in window) setRecording(true);
+                      else setProblem("This browser can't record. Type your message instead.");
+                    }}
+                  >
+                    <Mic className="size-4.5" aria-hidden="true" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    size="icon"
+                    aria-label="Send"
+                    disabled={!draft.trim() || pending !== null}
+                    className="rounded-full disabled:opacity-30"
+                  >
+                    <ArrowUp className="size-4.5" aria-hidden="true" />
+                  </Button>
+                )}
               </div>
             </form>
           </main>

@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.extract import rule_extract
+from app.extract import Usage, rule_extract
 from app.main import create_app
 from app.whatsapp import WhatsApp
 from tests.conftest import STAFF, settings_for
@@ -20,10 +20,16 @@ class Meta:
     """A stand-in for Meta's server. It never leaves this process."""
 
     def __init__(self):
-        self.sent, self.fail = [], []
+        self.sent, self.fail, self.downloads = [], [], []
+        self.media_host = "lookaside.fbsbx.com"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer token"
+        if request.url.path.endswith("/voice1"):
+            return httpx.Response(200, json={"url": f"https://{self.media_host}/file"})
+        if request.url.path == "/file":
+            self.downloads.append(str(request.url))
+            return httpx.Response(200, content=b"OggS" + b"0" * 60)
         if request.method == "GET":
             return httpx.Response(200, json={"display_phone_number": "+91 1", "verified_name": "S"})
         body = json.loads(request.content)
@@ -138,12 +144,30 @@ def test_a_question_is_a_list_and_a_tap_answers_it(shop, meta):
     assert [o["status"] for o in phone.orders()] == ["awaiting_approval"]
 
 
-def test_voice_notes_and_photos_get_a_plain_answer(shop, meta):
+def test_without_speech_reading_a_voice_note_gets_a_plain_answer(shop, meta):
     phone = Phone(shop)
     phone.send(type="audio", audio={"id": "1"})
     phone.send(type="reaction", reaction={"emoji": "👍"})
-    assert len(meta.sent) == 1 and "typed messages" in meta.sent[0]["text"]["body"]
+    assert len(meta.sent) == 1 and "Please type" in meta.sent[0]["text"]["body"]
     assert phone.orders() == []
+
+
+def test_a_voice_note_is_downloaded_read_and_quoted_back(shop, meta, monkeypatch):
+    monkeypatch.setattr(shop.app.state.desk, "hear", lambda data, mime: (
+        "Jupiter side mirror 2", Usage("fake")))
+    phone = Phone(shop)
+    phone.send(type="audio", audio={"id": "voice1"})
+    question = meta.sent[0]["interactive"]["body"]["text"]
+    assert 'I read this as: "Jupiter side mirror 2"' in question and "Which one" in question
+    [order] = phone.orders()
+    assert order["status"] == "collecting"
+
+
+def test_our_token_never_goes_to_another_site(shop, meta, monkeypatch):
+    monkeypatch.setattr(shop.app.state.desk, "hear", lambda data, mime: ("horn", Usage("fake")))
+    meta.media_host = "evil.example"
+    Phone(shop).send(type="audio", audio={"id": "voice1"})
+    assert meta.downloads == [] and "Please type" in meta.sent[0]["text"]["body"]
 
 
 def test_a_hidden_number_is_answered_by_its_id(shop, meta):

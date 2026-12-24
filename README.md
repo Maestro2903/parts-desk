@@ -15,9 +15,9 @@ The shop, prices, stock and customers are all made up.
 |---|---|
 | 1. Text orders in a web chat | Working |
 | 2. Staff approval dashboard | Working, behind a sign-in |
-| 3. Voice notes, comparing speech models on Tamil | Not started |
+| 3. Voice notes, comparing speech models on Tamil | Done in the web chat. WhatsApp voice notes are tested against a stand-in only |
 | 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
-| 5. WhatsApp number, then photos | Text orders are built and tested against a stand-in for Meta. No real number is connected yet. Photos not started |
+| 5. WhatsApp number, then photos | Text orders work on 360dialog's test number. Photos work in the web chat. A number for real customers still needs a Meta business account |
 | 6. Logs, alerts, results | Not started |
 
 ## How a message becomes an order
@@ -83,7 +83,27 @@ stops a second order.
 - If a reply can't be delivered, staff see the reason on the order. The usual one is WhatsApp's 24-hour limit.
 - Until Meta's keys are set, `WHATSAPP_SANDBOX_KEY` connects 360dialog's free test number. It works for one phone and 25
   replies. Its events aren't signed, so they arrive at an address holding a secret made from `PROXY_SECRET`.
-- Voice notes and photos get an answer asking the customer to type.
+- Voice notes and photos are downloaded from Meta and read, and the reply quotes what was understood. The test number
+  can't hand over files, so there the customer is asked to type.
+
+## Voice notes and photos
+
+ElevenLabs Scribe v3 turns a voice note into text, and Claude Haiku 5.5 copies the text out of a photo. That text then goes
+through the same steps as a typed message, so neither can set a price or a total. Every order made this way is marked for
+staff to check, and they can play the recording or open the photo beside it. Files are deleted after 30 days. Up to 100 are
+read a day (`media_per_day`).
+
+`evals/speech.py` compared the speech models on 24 Tamil clips from [FLEURS](https://huggingface.co/datasets/google/fleurs)
+(real people, general sentences) and 6 shop orders spoken by macOS's Tamil voice:
+
+| Model | Words wrong, FLEURS | Orders heard fully | With our part names given as hints |
+| --- | --- | --- | --- |
+| Scribe v3 | 20.6% | 2 of 6 | **6 of 6** |
+| Scribe v2 | 28.5% | 3 of 6 | 5 of 6 |
+| Fish Audio transcribe-2-pro | Not run, needs credit | | |
+
+This is a small first test. The orders were a clear computer voice, and the hints include words from those orders, so expect
+worse from a real customer beside a road. Both models that ran are from ElevenLabs.
 
 ## Run it
 

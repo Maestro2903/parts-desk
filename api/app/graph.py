@@ -102,7 +102,7 @@ def answer(state: State, runtime: Run) -> State:
                         candidates = %s, vehicle = %s WHERE id = %s""",
                      (found.best.part_id if found.sure else None, found.method,
                       found.best.score if found.best else 0,
-                      Jsonb([c.as_json() for c in found.candidates]), found.vehicle, line_id))
+                      Jsonb(_choices(conn, found)), found.vehicle, line_id))
     settled = conn.execute("SELECT part_id, qty FROM order_lines WHERE id = %s",
                            (line_id,)).fetchone()
     target = "qty" if q["kind"] == "quantity" else "part_id"
@@ -140,6 +140,18 @@ def _checked_qty(quantity: int | None, text: str) -> int | None:
     return quantity if quantity and quantity > 0 and quantity in numbers_in(text) else None
 
 
+def _choices(conn: Connection, found: Match) -> list[dict]:
+    """Candidates by name, with the brand added where two parts share one."""
+    choices = [c.as_json() for c in found.candidates]
+    names = [c["name"] for c in choices]
+    for choice in choices:
+        if names.count(choice["name"]) > 1:
+            brand = conn.execute("SELECT brand FROM parts WHERE id = %s",
+                                 (choice["part_id"],)).fetchone()["brand"]
+            choice["name"] = f"{choice['name']} ({brand})"
+    return choices
+
+
 def match(state: State, runtime: Run) -> State:
     text = state["message"]["body"]
     lines = []
@@ -151,7 +163,7 @@ def match(state: State, runtime: Run) -> State:
             "part_id": found.best.part_id if found.sure else None,
             "qty": _checked_qty(item.quantity, text), "method": found.method,
             "score": found.best.score if found.best else 0,
-            "candidates": [c.as_json() for c in found.candidates]})
+            "candidates": _choices(runtime.context.conn, found)})
     order_id = orders.create_order(runtime.context.conn, state["customer"]["id"],
                                    state["message"]["id"], lines)
     reasons = ["The model was unavailable, so check every line"] if state["model_failed"] else []

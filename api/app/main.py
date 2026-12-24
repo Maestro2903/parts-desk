@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from . import orders, photos, shop, whatsapp
+from . import media, orders, photos, shop, whatsapp
 from .config import Settings, get_settings
 from .db import make_pool, migrate
 from .embeddings import fill_missing, make_embedder
@@ -181,6 +181,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             added = seed(conn)
             if settings.sample_history:
                 add_samples(conn)
+            media.forget_old(conn)
         if embed:
             try:
                 with pool.connection() as conn:
@@ -270,7 +271,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def ready(d: DeskDep):
         with d.pool.connection() as conn:
             conn.execute("SELECT 1")
-        return {"ok": True}
+        return {"ok": True, "voice": d.hear is not None, "photos": d.look is not None}
 
     @app.post("/api/chat/session", status_code=201)
     def start_session(request: Request, d: DeskDep):
@@ -289,7 +290,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         with d.pool.connection() as conn:
             rows = conn.execute("""
                 SELECT m.seq, m.external_id, m.direction, m.kind, m.body, m.options, m.status,
-                       m.created_at, m.order_id::text
+                       m.created_at, m.order_id::text,
+                       EXISTS (SELECT 1 FROM message_media f WHERE f.message_id = m.id) AS media
                 FROM messages m WHERE m.customer_id = %s AND m.seq > %s ORDER BY m.seq LIMIT 200""",
                 (customer["id"], after)).fetchall()
             recent = conn.execute("SELECT id::text FROM orders WHERE customer_id = %s "
@@ -303,8 +305,46 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     @app.post("/api/chat/messages")
     def send_message(message: NewMessage, d: DeskDep, customer: Customer, after: int = 0):
+        return answered(d, customer, after, str(message.id), message.text)
+
+    @app.post("/api/chat/media/{message_id}")
+    async def send_media(message_id: UUID, request: Request, d: DeskDep, customer: Customer,
+                         after: int = 0):
+        """A voice note or photo, as the whole request body."""
+        kind = "image" if request.headers.get("content-type", "").startswith("image/") else "voice"
+        data = b""
+        async for piece in request.stream():
+            data += piece
+            if len(data) > media.MAX_BYTES:
+                raise HTTPException(413, "That file is over 4 MB. Send a shorter or smaller one.")
+
+        def work() -> dict:
+            return answered(d, customer, after, str(message_id),
+                            "Photo" if kind == "image" else "Voice note", kind,
+                            d.checked(kind, data))
+        return await run_in_threadpool(work)
+
+    def media_file(d: Desk, seq: int, customer_id=None) -> Response:
+        with d.pool.connection() as conn:
+            row = conn.execute("""
+                SELECT f.data, f.mime FROM message_media f JOIN messages m ON m.id = f.message_id
+                WHERE m.seq = %s AND (%s::uuid IS NULL OR m.customer_id = %s)""",
+                (seq, customer_id, customer_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "That recording or photo has been deleted.")
+        return Response(bytes(row["data"]), media_type=row["mime"])
+
+    @app.get("/api/chat/media/{seq}")
+    def own_media(seq: int, d: DeskDep, customer: Customer):
+        return media_file(d, seq, customer["id"])
+
+    @app.get("/api/staff/media/{seq}")
+    def customer_media(seq: int, d: DeskDep, user: Staff):
+        return media_file(d, seq)
+
+    def answered(d: Desk, customer: dict, after: int, *message) -> dict:
         try:
-            d.receive(customer, str(message.id), message.text)
+            d.receive(customer, *message)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         except LimitReached:
@@ -346,8 +386,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             messages, undelivered = whatsapp.read(json.loads(body), number)
             for lost in undelivered:
                 d.not_delivered(lost.provider_id, lost.reason)
-            saved = [d.save(d.customer("whatsapp", m.sender, m.name), m.id, m.text, m.kind)
-                     for m in messages]
+            saved = [d.save(d.customer("whatsapp", m.sender, m.name), m.id, m.text, m.kind,
+                            m.media_id) for m in messages]
             return saved, messages[-1].id if messages else ""
         # Any error here makes WhatsApp send the event again, and saving twice is harmless.
         saved, newest = await run_in_threadpool(store)
@@ -529,7 +569,9 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 SELECT * FROM (
                     SELECT seq, external_id, direction, kind, body, options, status, created_at,
                            CASE WHEN direction = 'out' THEN error END AS problem,
-                           coalesce(order_id = %(o)s, false) AS about_this_order
+                           coalesce(order_id = %(o)s, false) AS about_this_order,
+                           EXISTS (SELECT 1 FROM message_media f
+                                   WHERE f.message_id = messages.id) AS media
                     FROM messages WHERE customer_id = %(c)s ORDER BY seq DESC LIMIT 60) recent
                 ORDER BY seq""", {"o": order_id, "c": order["customer_id"]}).fetchall()
             events = conn.execute("""

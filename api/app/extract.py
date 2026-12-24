@@ -34,11 +34,13 @@ class Usage:
     tokens_out: int = 0
     latency_ms: int = 0
     ok: bool = True
+    flat_usd: float = 0.0
 
     @property
     def cost_usd(self) -> float:
         rate_in, rate_out = PRICES.get(self.model, (0.0, 0.0))
-        return (self.tokens_in * rate_in + self.tokens_out * rate_out) / 1_000_000
+        tokens = self.tokens_in * rate_in + self.tokens_out * rate_out
+        return self.flat_usd + tokens / 1_000_000
 
 
 # US dollars per million tokens, input and output, for prompts under 100K tokens.

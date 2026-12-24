@@ -5,6 +5,8 @@ import { time } from "@/lib/api";
 /** One chat bubble. Bubbles from the same person sit close together with squared-off joins. */
 export function ChatLine(props: {
   text: string;
+  /** The voice note or photo this text was read from. */
+  media?: React.ReactNode;
   mine: boolean;
   first?: boolean;
   last?: boolean;
@@ -28,6 +30,7 @@ export function ChatLine(props: {
           !last && "mb-0",
         )}
       >
+        {props.media}
         {props.text}
         <span className="float-right mt-1.5 ml-3 flex items-center gap-1 text-[0.6875rem] leading-none text-muted-foreground tabular-nums">
           {props.time && time(props.time)}

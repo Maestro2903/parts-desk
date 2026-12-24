@@ -9,16 +9,20 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from . import orders
+from . import media, orders, photos
 from .config import Settings
 from .extract import Extractor, Usage, rule_extract
 from .graph import GRAPH, Context
 from .matching import Embedder
 from .replies import order_confirmed, say
+from .shop import PartError
 from .whatsapp import SendFailed, WhatsApp
 
 log = logging.getLogger("parts_desk")
 MAX_ATTEMPTS = 3
+# Speech and photos are misread more often than typing, so staff always check them.
+HEARD = {"voice": "From a voice note, so listen to it before you approve",
+         "image": "From a photo, so look at it before you approve"}
 
 
 class LimitReached(Exception):
@@ -30,6 +34,8 @@ class Desk:
                  embed: Embedder | None = None, whatsapp: WhatsApp | None = None):
         self.pool, self.settings, self.extract, self.embed = pool, settings, extract, embed
         self.whatsapp = whatsapp or WhatsApp(settings)
+        self.hear = media.Listener(settings) if settings.elevenlabs_api_key else None
+        self.look = media.Looker(settings) if settings.anthropic_api_key else None
         self.sending = threading.Lock()
 
     # Receiving
@@ -45,12 +51,14 @@ class Desk:
                 "SELECT * FROM customers WHERE channel = %s AND external_id = %s",
                 (channel, external_id)).fetchone()
 
-    def receive(self, customer: dict, external_id: str, text: str) -> UUID:
-        message_id = self.save(customer, external_id, text)
+    def receive(self, customer: dict, external_id: str, text: str, kind: str = "text",
+                file: tuple[str, bytes] | None = None) -> UUID:
+        message_id = self.save(customer, external_id, text, kind, file=file)
         self.process(message_id)
         return message_id
 
-    def save(self, customer: dict, external_id: str, text: str, kind: str = "text") -> UUID:
+    def save(self, customer: dict, external_id: str, text: str, kind: str = "text",
+             media_id: str | None = None, file: tuple[str, bytes] | None = None) -> UUID:
         """Save the message, or find the one already saved under this ID."""
         with self.pool.connection() as conn:
             known = self._find(conn, customer, external_id)
@@ -58,11 +66,13 @@ class Desk:
                 self._check_limits(conn, customer["id"])
                 conn.execute("""
                     INSERT INTO messages (channel, external_id, customer_id, direction, kind,
-                                          body, status)
-                    VALUES (%s, %s, %s, 'in', %s, %s, 'received')
+                                          body, media_key, status)
+                    VALUES (%s, %s, %s, 'in', %s, %s, %s, 'received')
                     ON CONFLICT (channel, external_id) DO NOTHING""",
-                    (customer["channel"], external_id, customer["id"], kind, text))
+                    (customer["channel"], external_id, customer["id"], kind, text, media_id))
                 known = self._find(conn, customer, external_id)
+                if known and file:
+                    media.save(conn, known["id"], *file)
         if not known:
             raise ValueError("That message ID belongs to another customer.")
         return known["id"]
@@ -103,14 +113,24 @@ class Desk:
                     return
                 customer = conn.execute("SELECT * FROM customers WHERE id = %s",
                                         (owner,)).fetchone()
-                if message["kind"] == "text":
+                spoken = message["kind"] != "text"
+                problem = self._open(conn, message) if spoken else None
+                if not problem:
                     result = GRAPH.invoke(
                         {"message": message, "customer": customer},
                         context=Context(conn, self._extractor(conn), self.embed,
                                         lambda usage: self._record(message_id, usage)))
                 else:
-                    result = {"reply": say("text_only", customer["language"])}
+                    result = {"reply": say(problem, customer["language"])}
                 order_id = result.get("order_id")
+                if spoken and not problem:
+                    if order_id:
+                        orders.flag(conn, order_id, HEARD[message["kind"]])
+                    # The web chat shows this under the voice note or photo itself.
+                    if customer["channel"] == "whatsapp":
+                        read = say("understood", result.get("language", customer["language"]),
+                                   text=message["body"][:300])
+                        result["reply"] = f"{read}\n\n{result['reply']}"
                 self._send(conn, customer, f"reply:{message_id}", result.get("reply_kind", "text"),
                            result["reply"], order_id, result.get("options", []))
                 conn.execute("UPDATE messages SET status = 'done', attempts = attempts + 1, "
@@ -151,15 +171,61 @@ class Desk:
                              "WHERE created_at > now() - interval '1 day'").fetchone()["n"]
         return self.extract if calls < self.settings.model_calls_per_day else rule_extract
 
-    def _record(self, message_id, usage: Usage) -> None:
+    def _open(self, conn: Connection, message: dict) -> str | None:
+        """Turn a voice note or photo into the message's text. Returns the reply if it can't."""
+        voice = message["kind"] == "voice"
+        read, nothing = (self.hear, "not_heard") if voice else (self.look, "not_seen")
+        used = conn.execute("SELECT count(*) AS n FROM model_calls WHERE purpose IN ('hear', "
+                            "'look') AND created_at > now() - interval '1 day'").fetchone()["n"]
+        if not read or used >= self.settings.media_per_day:
+            return "text_only"
+        file = media.load(conn, message["id"])
+        if not file and message["media_key"]:
+            data = self.whatsapp.fetch(message["media_key"])
+            try:
+                file = self.checked(message["kind"], data) if data else None
+            except PartError:
+                return nothing
+            if file:
+                media.save(conn, message["id"], *file)
+                file = file[1], file[0]
+        if not file:
+            return "text_only"
+        try:
+            text, usage = read(*file)
+        except media.ReadFailed as error:
+            self._record(message["id"], error.usage, "hear" if voice else "look")
+            raise
+        self._record(message["id"], usage, "hear" if voice else "look")
+        if not text:
+            return nothing
+        caption = "" if voice or message["body"] == "Photo" else message["body"] + "\n"
+        message["body"] = (caption + text).replace("\x00", "")[:1000]
+        conn.execute("UPDATE messages SET body = %s WHERE id = %s",
+                     (message["body"], message["id"]))
+        return None
+
+    @staticmethod
+    def checked(kind: str, data: bytes) -> tuple[str, bytes]:
+        """The file's type and content, or a PartError saying what is wrong with it."""
+        if len(data) > media.MAX_BYTES:
+            raise PartError("That file is over 4 MB. Send a shorter or smaller one.")
+        if kind == "image":
+            return "image/webp", photos.from_customer(data)
+        mime = media.audio_type(data)
+        if not mime:
+            raise PartError("That recording can't be opened. Try again or type it.")
+        return mime, data
+
+    def _record(self, message_id, usage: Usage, purpose: str = "extract") -> None:
         # Separate connection: a call that cost money is logged even if the message fails.
         with self.pool.connection() as conn:
             conn.execute("""
                 INSERT INTO model_calls (message_id, purpose, model, tokens_in, tokens_out,
                                          cost_usd, latency_ms, ok)
-                VALUES (%s, 'extract', %s, %s, %s, %s, %s, %s)""",
-                (message_id, usage.model, usage.tokens_in, usage.tokens_out, usage.cost_usd,
-                 usage.latency_ms, usage.ok))
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (message_id, purpose, usage.model, usage.tokens_in, usage.tokens_out,
+                 usage.cost_usd, usage.latency_ms, usage.ok))
 
     # Replying
 

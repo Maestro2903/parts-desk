@@ -2,7 +2,8 @@ import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
 import { ChatLine } from "@/components/ChatLine";
 import type { Opened } from "@/components/shop/OrdersPage";
-import { rupees, when, type OrderEvent } from "@/lib/api";
+import { MediaView } from "@/components/MediaView";
+import { loadCustomerMedia, rupees, when, type OrderEvent } from "@/lib/api";
 
 export function SidePanel(props: Opened) {
   const [view, setView] = useState<"messages" | "history">("messages");
@@ -59,6 +60,14 @@ function Messages({ order, messages }: Opened) {
               <ChatLine
                 compact
                 text={message.body}
+                media={
+                  message.media && (
+                    <MediaView
+                      kind={message.kind === "image" ? "image" : "voice"}
+                      load={() => loadCustomerMedia(message.seq)}
+                    />
+                  )
+                }
                 mine={message.direction === "out"}
                 first={first}
                 time={message.created_at}

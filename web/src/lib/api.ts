@@ -8,6 +8,8 @@ export type ChatMessage = {
   status: string;
   created_at: string;
   order_id: string | null;
+  /** There is a voice note or photo to open. */
+  media: boolean;
 };
 
 export type SlipLine = {
@@ -223,6 +225,10 @@ const KEY = "parts-desk-chat";
 let starting: Promise<string> | null = null;
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await reach(path, init)).json();
+}
+
+async function reach(path: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -242,7 +248,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       body?.code,
     );
   }
-  return response.json();
+  return response;
 }
 
 function session(): Promise<string> {
@@ -259,12 +265,11 @@ function session(): Promise<string> {
   return starting;
 }
 
-async function chat(after: number, body?: { id: string; text: string }): Promise<Conversation> {
+async function chat(path: string, init: RequestInit = {}): Promise<Response> {
   const send = async () =>
-    call<Conversation>(`/api/chat/messages?after=${after}`, {
-      method: body ? "POST" : "GET",
-      body: body && JSON.stringify(body),
-      headers: { "X-Chat-Session": await session() },
+    reach(`/api/chat/${path}`, {
+      ...init,
+      headers: { ...init.headers, "X-Chat-Session": await session() },
     });
   try {
     return await send();
@@ -277,8 +282,20 @@ async function chat(after: number, body?: { id: string; text: string }): Promise
 
 export const hasChat = () => localStorage.getItem(KEY) !== null;
 export const forgetChat = () => localStorage.removeItem(KEY);
-export const readMessages = (after: number) => chat(after);
-export const sendMessage = (after: number, id: string, text: string) => chat(after, { id, text });
+const talk = async (path: string, init?: RequestInit): Promise<Conversation> =>
+  (await chat(path, init)).json();
+export const readMessages = (after: number) => talk(`messages?after=${after}`);
+export const sendMessage = (after: number, id: string, text: string) =>
+  talk(`messages?after=${after}`, { method: "POST", body: JSON.stringify({ id, text }) });
+export const sendMedia = (after: number, id: string, file: Blob) =>
+  talk(`media/${id}?after=${after}`, {
+    method: "POST",
+    body: file,
+    headers: { "Content-Type": file.type },
+  });
+export const loadOwnMedia = async (seq: number) => (await chat(`media/${seq}`)).blob();
+/** What this shop can read, apart from typing. Asking also wakes a sleeping server. */
+export const loadAbilities = () => call<{ voice: boolean; photos: boolean }>("/api/ready");
 export const loadParts = () => call<{ parts: Part[] }>("/api/parts").then((found) => found.parts);
 
 // The shop side. Staff are known by a cookie, which our server adds to each call.
@@ -309,6 +326,8 @@ export type WhatsAppState = {
   last_message: string | null;
   failed: number;
 };
+export const loadCustomerMedia = async (seq: number) =>
+  (await reach(`/api/staff/media/${seq}`)).blob();
 export const loadWhatsApp = () => shop<WhatsAppState>("whatsapp");
 export const loadQueue = (status: OrderStatus, search = "", page = 1, size = 20) =>
   shop<Queue>(

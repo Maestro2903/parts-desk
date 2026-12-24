@@ -20,8 +20,8 @@ def _webp(picture: Image.Image, size: int) -> bytes:
     return out.getvalue()
 
 
-def clean(data: bytes) -> tuple[bytes, bytes]:
-    """A photo and a thumbnail, without camera details such as where it was taken."""
+def _open(data: bytes) -> Image.Image:
+    """The picture alone, without camera details such as where it was taken."""
     try:
         picture = Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"])
         if picture.width * picture.height > MAX_PIXELS:
@@ -33,7 +33,18 @@ def clean(data: bytes) -> tuple[bytes, bytes]:
         raise PartError("That file can't be read as a photo. Use a JPG, PNG or WebP.") from error
     flat = Image.new("RGB", picture.size, "white")
     flat.paste(picture, mask=picture.getchannel("A"))
+    return flat
+
+
+def clean(data: bytes) -> tuple[bytes, bytes]:
+    """A photo and a thumbnail."""
+    flat = _open(data)
     return _webp(flat, 1000), _webp(flat, 160)
+
+
+def from_customer(data: bytes) -> bytes:
+    """Large enough to read handwriting."""
+    return _webp(_open(data), 1600)
 
 
 def save(conn: Connection, part_id, staff_id, photo: bytes, thumb: bytes) -> None:

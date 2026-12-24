@@ -267,7 +267,7 @@ def test_a_customer_cannot_reach_anything_on_the_shop_side(client, chat, order_o
     routes = [r for r in client.app.routes if r.path.startswith("/api/staff/")]
     assert len(routes) > 20
     for route in routes:
-        path = route.path.format(order_id=order["id"], part_id=part, name_id=1,
+        path = route.path.format(seq=1, order_id=order["id"], part_id=part, name_id=1,
                                  customer_id=order["customer_id"])
         for method in route.methods:
             r = client.request(method, path, headers=chat.headers, json={})
@@ -545,3 +545,14 @@ def test_customers_and_their_orders(client, chat):
     assert first["orders"] == 1
     orders = client.get(f"/api/staff/customers/{first['id']}", headers=STAFF).json()["orders"]
     assert len(orders) == 1
+
+
+def test_two_brands_with_one_name_can_be_told_apart(client, db):
+    chat = Chat(client)
+    asked = chat.send("engine oil 20w40 2")
+    same = [o for o in asked["options"] if o.startswith("Engine Oil 20W40 1L")]
+    assert len(set(same)) == 2
+    chat.send(next(o for o in same if "Kestro" in o))
+    sku = db.execute("""SELECT p.sku FROM order_lines l JOIN parts p ON p.id = l.part_id
+                        JOIN orders o ON o.id = l.order_id ORDER BY o.order_no DESC LIMIT 1""")
+    assert sku.fetchone()["sku"] == "OIL-20W40-K"
