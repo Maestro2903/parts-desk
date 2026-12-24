@@ -11,7 +11,7 @@ import { Pager } from "@/components/Pager";
 import { NEWS } from "@/components/shop/Money";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
-import { Status } from "@/components/shop/Status";
+import { Status, StatusTab } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -34,19 +34,11 @@ import {
   type ShopOrder,
 } from "@/lib/api";
 
-const TABS: { id: OrderStatus; label: string; empty: string }[] = [
-  {
-    id: "awaiting_approval",
-    label: "To approve",
-    empty: "You're all caught up.",
-  },
-  {
-    id: "collecting",
-    label: "No answer",
-    empty: "Nobody is keeping you waiting.",
-  },
-  { id: "confirmed", label: "Confirmed", empty: "No confirmed orders yet." },
-  { id: "rejected", label: "Declined", empty: "No declined orders." },
+const TABS: { id: OrderStatus; empty: string }[] = [
+  { id: "awaiting_approval", empty: "You're all caught up." },
+  { id: "collecting", empty: "Nobody is keeping you waiting." },
+  { id: "confirmed", empty: "No confirmed orders yet." },
+  { id: "rejected", empty: "No declined or cancelled orders." },
 ];
 
 export type Opened = { order: ShopOrder; messages: ShopMessage[]; events: OrderEvent[] };
@@ -328,32 +320,20 @@ function OrdersDesk() {
           />
         </div>
         <div
-          className="mt-2 flex shrink-0 gap-3.5 overflow-x-auto overflow-y-hidden border-b px-4 [scrollbar-width:none] lg:gap-3 lg:px-3.5"
+          className="mt-2 grid shrink-0 grid-cols-4 gap-1 border-b px-2"
           role="group"
           aria-label="Show orders"
         >
-          {TABS.map((item) => {
-            const count = queue?.counts[item.id] ?? 0;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={tab === item.id}
-                onClick={() => void switchTab(item.id)}
-                className={cn(
-                  "-mb-px h-10 border-b-2 border-transparent text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline",
-                  tab === item.id && "border-foreground text-foreground",
-                )}
-              >
-                {item.label}
-                {count > 0 && ["awaiting_approval", "collecting"].includes(item.id) && (
-                  <span className="ml-1 font-normal text-muted-foreground tabular-nums">
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {TABS.map((item) => (
+            <StatusTab
+              key={item.id}
+              status={item.id}
+              count={queue ? (queue.counts[item.id] ?? 0) : undefined}
+              work={item.id === "awaiting_approval" || item.id === "collecting"}
+              on={tab === item.id}
+              onClick={() => void switchTab(item.id)}
+            />
+          ))}
         </div>
         <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
           {queueError ? (
@@ -419,8 +399,10 @@ function OrdersDesk() {
                         {NEWS[order.news ?? "replied"].label}
                       </span>
                     ) : (
-                      order.needs_person &&
-                      order.status === "awaiting_approval" && (
+                      // Declined and cancelled orders share a tab, so those say which they are.
+                      (order.status === "awaiting_approval"
+                        ? order.needs_person
+                        : tab === "rejected") && (
                         <span className="pt-0.5">
                           <Status status={order.status} look plain />
                         </span>
