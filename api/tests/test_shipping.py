@@ -24,7 +24,7 @@ def gst(desk, bank, db):  # noqa: F811
     with desk.pool.connection() as conn:
         billing.save_profile(conn, {**billing.profile(conn), "tax_mode": "regular",
                                     "gstin": GSTIN, "place": "Chennai", "pincode": "600001",
-                                    "hsn_digits": 4, "eway_limit_paise": 100_000_00})
+                                    "eway_limit_paise": 100_000_00})
     db.execute("UPDATE parts SET hsn = NULL, gst_rate = NULL")
     yield
     db.execute("UPDATE shop_profile SET tax_mode = 'none', eway_limit_paise = 5000000")
@@ -50,11 +50,23 @@ def test_every_suggested_code_is_on_the_official_list():
     assert [code for _, code in hsn.USUAL if code not in hsn.codes()] == []
 
 
-@pytest.mark.parametrize("code, digits, says", [
-    ("8714", 4, None), ("8714", 6, "Needs 6 digits"), ("87141090", 6, None),
-    ("9999", 4, "Not on the GST list"), ("", 4, "No code"), (None, 4, "No code")])
-def test_what_is_wrong_with_a_code(code, digits, says):
-    assert hsn.problem(code, digits) == says
+@pytest.mark.parametrize("code, says", [
+    ("8714", None), ("87141090", None), ("9999", "Not on the GST list"), ("", "No code"),
+    (None, "No code")])
+def test_what_is_wrong_with_a_code(code, says):
+    assert hsn.problem(code) == says
+
+
+@pytest.mark.parametrize("code, rate", [
+    ("8714", 18), ("87141090", 18), ("87142020", 5), ("87149910", 5), ("85111000", 18),
+    ("40114010", 18), ("8708", None), ("", None), (None, None)])
+def test_the_usual_rate_of_a_code(code, rate):
+    assert hsn.rate(code) == rate
+
+
+def test_every_rate_and_suggestion_belongs_to_a_real_code():
+    assert [r for r in hsn.RATES if not any(c.startswith(r) for c in hsn.codes())] == []
+    assert [code for _, code in hsn.USUAL if hsn.rate(code) is None] == []
 
 
 @pytest.mark.parametrize("text, first", [
@@ -77,16 +89,42 @@ def test_the_check_finds_odd_codes_and_fixes_them_together(client, db, gst):
         return {x["sku"]: x for x in found}
     before = look()
     assert before["HRN-12-L"]["suggestion"]["code"] == "85123010"
-    assert before["HRN-12-L"]["problem"] == "Usually a different code"
+    assert before["HRN-12-L"]["todo"] == "code" and before["HRN-12-L"]["problem"] is None
     # 8714 is the short form of 87141090, so a clutch cable is fine.
-    assert before["CLC-PULSAR150"]["problem"] is None
+    assert before["CLC-PULSAR150"]["todo"] is None
     filters = [x["id"] for sku, x in before.items() if sku.startswith("AIF")]
-    r = client.post("/api/staff/hsn", headers=STAFF, json={"ids": filters, "hsn": "84213100"})
-    assert r.json() == {"changed": len(filters)}
-    assert look()["AIF-ACTIVA6G"]["problem"] is None
-    db.execute("UPDATE shop_profile SET hsn_digits = 6")
-    assert look()["CLC-PULSAR150"]["problem"] == "Needs 6 digits"
-    assert look()["CLC-PULSAR150"]["suggestion"]["code"] == "87141090"
+    done = use(client, {"ids": filters, "hsn": "84213100"})
+    assert done["changed"] == len(filters)
+    assert look()["AIF-ACTIVA6G"]["todo"] is None
+    # Undo puts back the usual code.
+    for old in done["before"]:
+        use(client, old)
+    assert look() == before
+
+
+def use(client, body, status=200):
+    r = client.post("/api/staff/hsn", headers=STAFF, json=body)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_keeping_the_usual_code_stops_the_question(client, db, gst):
+    part = db.execute("SELECT id::text FROM parts WHERE sku = 'HRN-12-L'").fetchone()["id"]
+    use(client, {"ids": [part], "hsn": "8714"})
+    rows = client.get("/api/staff/hsn/check", headers=STAFF).json()["parts"]
+    assert next(x for x in rows if x["id"] == part)["todo"] is None
+
+
+def test_a_rate_that_does_not_fit_the_code_is_found(client, db, gst):
+    part = db.execute("SELECT id::text FROM parts WHERE sku = 'CLC-PULSAR150'").fetchone()["id"]
+    done = use(client, {"ids": [part], "gst_rate": 5})
+    assert done["before"] == [{"ids": [part], "gst_rate": None}]
+    rows = client.get("/api/staff/hsn/check", headers=STAFF).json()["parts"]
+    row = next(x for x in rows if x["id"] == part)
+    assert (row["todo"], row["rate"], row["usual_rate"]) == ("rate", 5, 18)
+    use(client, {"ids": [part]}, 422)
+    use(client, {"ids": [part], "hsn": "9999"}, 409)
+    use(client, {"ids": ["00000000-0000-0000-0000-000000000000"], "hsn": "8714"}, 404)
 
 
 def test_the_monthly_hsn_summary_adds_up(client, chat, order_of, gst, db):

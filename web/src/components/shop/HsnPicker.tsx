@@ -13,6 +13,34 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { findHsn, type HsnCode } from "@/lib/api";
 import { cn } from "cn";
 
+/** What the list has for some words, a moment after the typing stops. */
+export function useHsnSearch(text: string) {
+  const [found, setFound] = useState<HsnCode[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!text.trim()) {
+      setFailed(false);
+      return setFound(null);
+    }
+    let stop = false;
+    const wait = setTimeout(() => {
+      findHsn(text).then(
+        (codes) => {
+          if (stop) return;
+          setFailed(false);
+          setFound(codes);
+        },
+        () => !stop && setFailed(true),
+      );
+    }, 200);
+    return () => {
+      stop = true;
+      clearTimeout(wait);
+    };
+  }, [text]);
+  return { found, failed };
+}
+
 /** Finds a code on the official GST list, by number or by what the goods are called. */
 export function HsnPicker(props: {
   /** Read out before the code, as in "HSN code". */
@@ -29,27 +57,7 @@ export function HsnPicker(props: {
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const [found, setFound] = useState<HsnCode[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!open || !text.trim()) return setFound(null);
-    let stop = false;
-    const wait = setTimeout(() => {
-      findHsn(text).then(
-        (codes) => {
-          if (stop) return;
-          setFailed(false);
-          setFound(codes);
-        },
-        () => !stop && setFailed(true),
-      );
-    }, 200);
-    return () => {
-      stop = true;
-      clearTimeout(wait);
-    };
-  }, [open, text]);
+  const { found, failed } = useHsnSearch(open ? text : "");
 
   const pick = (code: string) => {
     setOpen(false);
@@ -90,12 +98,7 @@ export function HsnPicker(props: {
             className="h-11 text-base sm:text-sm"
           />
           <CommandList className="max-h-80 p-1">
-            {props.clear && props.value && !text.trim() && (
-              <CommandItem value="clear" onSelect={() => pick("")} className="py-2">
-                {props.clear}
-              </CommandItem>
-            )}
-            {found?.map(({ code, text: covers }) => (
+            {found?.map(({ code, text: covers, rate }) => (
               <CommandItem
                 key={code}
                 value={code}
@@ -104,8 +107,14 @@ export function HsnPicker(props: {
               >
                 <span className="w-18 shrink-0 font-medium tabular-nums">{code}</span>
                 <span className="min-w-0 flex-1 leading-snug text-muted-foreground">{covers}</span>
+                {rate !== null && <span className="shrink-0 tabular-nums">{rate}%</span>}
               </CommandItem>
             ))}
+            {props.clear && props.value && (!text.trim() || text === props.start) && (
+              <CommandItem value="clear" onSelect={() => pick("")} className="py-2">
+                {props.clear}
+              </CommandItem>
+            )}
             {failed ? (
               <p role="alert" className="p-4 text-center text-destructive">
                 The search didn't work. Try again.

@@ -4396,7 +4396,7 @@
             "url": "{{base}}/api/staff/orders",
             "body": {
               "mode": "raw",
-              "raw": "{\"id\": \"c0597601-bd8a-44eb-833f-8b2283c32317\", \"name\": \"No Phone\", \"lines\": [{\"part_id\": \"{{new_part}}\", \"qty\": 1}]}",
+              "raw": "{\"id\": \"613a95bd-ac30-4a1b-9e08-29cf45544fbb\", \"name\": \"No Phone\", \"lines\": [{\"part_id\": \"{{new_part}}\", \"qty\": 1}]}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4664,7 +4664,7 @@
                 "exec": [
                   "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
                   "const r = pm.response.json();",
-                  "pm.test(\"finds spark plugs\", () => { pm.expect(r.codes[0].code).to.eql(\"85111000\"); });"
+                  "pm.test(\"finds spark plugs\", () => { pm.expect(r.codes[0].code).to.eql(\"85111000\"); pm.expect(r.codes[0].rate).to.eql(18); });"
                 ]
               }
             }

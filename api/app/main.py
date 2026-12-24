@@ -168,7 +168,6 @@ class Profile(BaseModel):
     upi_id: Short = ""
     place: Short = ""
     pincode: Pincode = ""
-    hsn_digits: Literal[4, 6] = 4
     eway_limit_paise: int = Field(default=50_000_00, ge=50_000_00, le=5_00_000_00)
 
 
@@ -200,7 +199,9 @@ class Parcel(BaseModel):
 
 class UseCode(BaseModel):
     ids: list[UUID] = Field(min_length=1, max_length=500)
-    hsn: Annotated[Hsn, StringConstraints(min_length=4)]
+    # What isn't sent stays as it is. None goes back to the one in Bill setup.
+    hsn: Annotated[Hsn, StringConstraints(min_length=4)] | None = None
+    gst_rate: GST | None = None
 
 
 class BillTo(BaseModel):
@@ -796,18 +797,29 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def check_hsn(d: DeskDep, user: Parts):
         with d.pool.connection() as conn:
             profile = billing.profile(conn)
-            parts = conn.execute("SELECT id::text, name, sku, hsn FROM parts WHERE active "
-                                 "ORDER BY name").fetchall()
-        return {"parts": hsn.check(parts, profile), "digits": profile["hsn_digits"],
-                "usual": {"code": profile["hsn"], "text": hsn.describe(profile["hsn"])},
+            parts = conn.execute("""
+                SELECT id::text, name, sku, hsn, gst_rate FROM parts WHERE active
+                ORDER BY name""").fetchall()
+        return {"parts": hsn.check(parts, profile), "usual": hsn.about(profile["hsn"]),
                 "tax_mode": profile["tax_mode"]}
 
     @app.post("/api/staff/hsn")
     def use_hsn(body: UseCode, d: DeskDep, user: Parts):
+        """Set the code or the GST rate of several parts. `before` is what undoes it."""
+        changes = body.model_dump(exclude_unset=True, exclude={"ids"})
+        if not changes:
+            raise HTTPException(422, "Send a code or a rate.")
+        before = {}
         with d.pool.connection() as conn:
             for part_id in sorted(set(body.ids)):
-                shop.update_part(conn, part_id, user.id, {"hsn": body.hsn})
-        return {"changed": len(set(body.ids))}
+                old = conn.execute("SELECT hsn, gst_rate FROM parts WHERE id = %s FOR UPDATE",
+                                   (part_id,)).fetchone()
+                found(old)
+                was = tuple(old[k] for k in changes)
+                before.setdefault(was, []).append(str(part_id))
+                shop.update_part(conn, part_id, user.id, changes)
+        return {"changed": len(set(body.ids)), "before": [
+            {"ids": ids, **dict(zip(changes, was, strict=True))} for was, ids in before.items()]}
 
     @app.get("/api/staff/bills")
     def bills(d: DeskDep, user: TakeMoney, search: Annotated[str, Query(max_length=60)] = "",

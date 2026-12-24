@@ -1,7 +1,10 @@
 """HSN codes: the official list, search, and what to look at in the shop's own codes.
 
 data/hsn.tsv.gz holds the goods codes of the GST portal's HSN list, as converted by
-github.com/mhdstk/gst-master-data (MIT) in April 2026. It has no GST rates.
+github.com/mhdstk/gst-master-data (MIT) in April 2026.
+
+RATES covers only what a spare parts shop sells. It is read from the West Bengal tax department's
+consolidated chart of goods, as amended up to 31 March 2026 (comtax.wb.gov.in).
 """
 
 import gzip
@@ -28,6 +31,22 @@ USUAL = [
      "87141090")]
 
 
+# GST in percent by the start of a code; the longest match wins. Headings whose rate depends on more
+# than the code, such as 8708 with its tractor parts, are left out.
+RATES = {
+    **dict.fromkeys((
+        "271019", "3403", "3405", "3506", "3814", "3819", "3820", "3917", "4009", "4010", "401110",
+        "401120", "401140", "4012", "401310", "40139020", "401693", "6813", "7009", "7318", "7320",
+        "8204", "8205", "8301", "8302", "8409", "842123", "842131", "8481", "8482", "8483", "8484",
+        "8507", "8511", "8512", "8536", "8539", "8544", "8714", "9029"), 18),
+    # Bicycle and wheelchair parts.
+    "871420": 5, "87149": 5}
+
+
+def rate(code: str | None) -> int | None:
+    return next((RATES[code[:n]] for n in range(len(code or ""), 3, -1) if code[:n] in RATES), None)
+
+
 @cache
 def codes() -> dict[str, str]:
     rows = gzip.decompress(LIST.read_bytes()).decode().splitlines()
@@ -47,13 +66,11 @@ def describe(code: str) -> str:
     return text[:1].upper() + text[1:] + (", other" if names[-1].lower() == "other" else "")
 
 
-def problem(code: str | None, digits: int = 4) -> str | None:
+def problem(code: str | None) -> str | None:
     if not code:
         return "No code"
     if code not in codes():
         return "Not on the GST list"
-    if len(code) < digits:
-        return f"Needs {digits} digits"
     return None
 
 
@@ -81,7 +98,11 @@ def search(text: str, limit: int = 12) -> list[dict]:
                                   LIKELY.get(c[:2], 9), -len(c), c))
         if own:
             found = [own, *(c for c in found if c != own)]
-    return [{"code": c, "text": describe(c)} for c in found[:limit]]
+    return [about(c) for c in found[:limit]]
+
+
+def about(code: str) -> dict:
+    return {"code": code, "text": describe(code), "rate": rate(code)}
 
 
 @cache
@@ -90,20 +111,26 @@ def _whole(code: str) -> str:
 
 
 def check(parts: list[dict], shop: dict) -> list[dict]:
-    """Each part's code as it will be printed, and what is odd about it."""
+    """Each part's code and rate as they will be printed, and what to look at.
+
+    A code someone chose for the part is trusted, so only the shop's usual code is questioned.
+    """
     rows = []
     for part in parts:
         code = part["hsn"] or shop["hsn"]
-        wrong = problem(code, shop["hsn_digits"])
-        better = usual(part["name"])
+        prints = None
+        if shop["tax_mode"] == "regular":
+            own = part["gst_rate"]
+            prints = float(shop["gst_rate"] if own is None else own)
+        wrong, better, usually = problem(code), usual(part["name"]), rate(code)
         # A longer version of the same code isn't a different answer.
-        if better and not wrong and (code.startswith(better) or better.startswith(code)):
+        if better and not wrong and (part["hsn"] or code.startswith(better)
+                                     or better.startswith(code)):
             better = None
-        if better and wrong and better == code:
-            better = None
+        todo = "code" if wrong or better else (
+            "rate" if prints is not None and usually is not None and prints != usually else None)
         rows.append({"id": part["id"], "name": part["name"], "sku": part["sku"], "hsn": code,
-                     "own": bool(part["hsn"]), "problem": wrong or (
-                         "Usually a different code" if better else None),
-                     "wrong": wrong is not None,
-                     "suggestion": {"code": better, "text": describe(better)} if better else None})
+                     "text": "" if wrong else describe(code), "own": bool(part["hsn"]),
+                     "rate": prints, "usual_rate": usually, "problem": wrong, "todo": todo,
+                     "suggestion": about(better) if better else None})
     return rows

@@ -19,7 +19,7 @@ The shop, prices, stock and customers are all made up.
 | 4. Test set of 150 real messages | 210 made-up messages, scored below. Real ones are still needed |
 | 5. WhatsApp number, then photos | Text orders work on 360dialog's test number. Photos work in the web chat. A number for real customers still needs a Meta business account |
 | 6. Logs, alerts, results | Alerts work. Results below are from made-up messages |
-| 7. Payments and bills | Working with cash and UPI. Razorpay is tested against a stand-in only and needs keys |
+| 7. Payments and bills | Working with cash and UPI. Paying and refunding online work with Razorpay test keys |
 | 8. HSN codes, e-way bills and parcels | Working. The e-way bill file hasn't been uploaded to the real government site yet |
 
 ## How a message becomes an order
@@ -251,9 +251,13 @@ without one, unless it goes by India Post, which is exempt, or the shop isn't re
 
 - `api/app/data/hsn.tsv.gz` has the 21,762 goods codes from the GST portal, taken from
   [gst-master-data](https://github.com/mhdstk/gst-master-data) (MIT). A code that isn't on the list can't be saved.
-- `/shop/hsn` suggests codes from the part's name, such as 8511 10 00 for spark plugs. They are only suggestions, and a new
-  code doesn't change the GST rate.
-- Shops with sales up to ₹5 crore a year need 4 digits, larger ones 6. The choice is in Bill setup.
+- `/shop/hsn` suggests codes from the part's name, such as 8511 10 00 for spark plugs, and changes many parts at once with an
+  undo. A code chosen by hand is trusted and not questioned again.
+- It also shows the usual GST rate of common spare parts, and points out parts that print another rate. The rates come from the
+  West Bengal tax department's [consolidated chart](https://comtax.wb.gov.in/GST/GST_PPU/CONSOLIDATED%20GST%20RATE%20CHART%20OF%20GOODS_20260416.pdf),
+  up to 31 March 2026. They are in `RATES` in `api/app/hsn.py`.
+- `GET /api/staff/hsn?q=brake shoe` answers with code, description and rate. The government has no public HSN API, and the paid
+  ones aren't needed, because the whole list is in the app.
 - The Bills page has a monthly HSN summary, split into B2B and B2C like Table 12 of GSTR-1.
 
 ## Turning on Razorpay
@@ -325,9 +329,9 @@ Postman. The collection in `api/tests/postman/` can also be opened in the Postma
 
 - Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
 - "Both mirrors" is treated as unclear and asked about.
-- Razorpay has only been tested with a stand-in. Staff record part payments; a payment link always asks for everything that is left.
+- Razorpay has been tested with test keys, not real money, and its webhook only with made-up events. Staff record part payments; a payment link always asks for everything that is left.
 - The e-way bill file follows the published format, but it hasn't been uploaded to the real site. There is no direct link to the
-  government's API, which needs a registered provider. E-invoicing, for sales above ₹5 crore, isn't built.
+  government's API, which needs a registered provider.
 - Only Blue Dart's tracking link opens the parcel itself. India Post's page asks for the number. For others, staff paste a link.
 - Tamil and Hindi replies need a check by a native speaker.
 - The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

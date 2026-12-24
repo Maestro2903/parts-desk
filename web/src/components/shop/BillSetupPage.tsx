@@ -290,16 +290,6 @@ export function BillSetupPage() {
                           onPick={(hsn) => set({ hsn })}
                         />
                       </div>
-                      <Choose
-                        id="turnover"
-                        label="Sales in a year"
-                        value={String(draft.hsn_digits)}
-                        onChange={(digits) => set({ hsn_digits: digits === "6" ? 6 : 4 })}
-                        options={[
-                          ["4", "Up to ₹5 crore (4 digit HSN)"],
-                          ["6", "Over ₹5 crore (6 digit HSN)"],
-                        ]}
-                      />
                       {draft.tax_mode === "regular" && (
                         <Choose
                           id="rate"

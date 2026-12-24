@@ -2,8 +2,6 @@
 ALTER TABLE shop_profile
     ADD COLUMN place text NOT NULL DEFAULT '',
     ADD COLUMN pincode text NOT NULL DEFAULT '',
-    -- Sales over 5 crore a year need 6 digits instead of 4.
-    ADD COLUMN hsn_digits int NOT NULL DEFAULT 4 CHECK (hsn_digits IN (4, 6)),
     -- Between states the limit is always 50,000 rupees. Inside one, each state sets its own.
     ADD COLUMN eway_limit_paise bigint NOT NULL DEFAULT 5000000 CHECK (eway_limit_paise >= 5000000);
 

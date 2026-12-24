@@ -167,7 +167,6 @@ export type Profile = {
   upi_id: string;
   place: string;
   pincode: string;
-  hsn_digits: 4 | 6;
   eway_limit_paise: number;
   logo: string | null;
 };
@@ -796,27 +795,31 @@ export const parcelCameBack = orderStep("came-back");
 export const labelFile = (orderId: string) => `/api/staff/orders/${orderId}/label`;
 export const ewayFile = (order: ShopOrder) =>
   shop<{ name: string; file: unknown }>(`orders/${order.id}/eway-file`, "POST");
-export type HsnCode = { code: string; text: string };
-export type HsnCheck = {
-  parts: {
-    id: string;
-    name: string;
-    sku: string;
-    hsn: string;
-    own: boolean;
-    problem: string | null;
-    wrong: boolean;
-    suggestion: HsnCode | null;
-  }[];
-  digits: 4 | 6;
-  usual: HsnCode;
-  tax_mode: TaxMode;
+/** `rate` is the usual GST in percent, where the code alone decides it. */
+export type HsnCode = { code: string; text: string; rate: number | null };
+export type HsnPart = {
+  id: string;
+  name: string;
+  sku: string;
+  /** What the bill prints: its own code, or the shop's usual one. */
+  hsn: string;
+  text: string;
+  own: boolean;
+  rate: number | null;
+  usual_rate: number | null;
+  problem: string | null;
+  todo: "code" | "rate" | null;
+  suggestion: HsnCode | null;
 };
+export type HsnCheck = { parts: HsnPart[]; usual: HsnCode; tax_mode: TaxMode };
+/** Null goes back to the one in Bill setup. What is left out stays. */
+export type HsnChange = { ids: string[]; hsn?: string | null; gst_rate?: number | null };
 export const findHsn = (q: string) =>
   shop<{ codes: HsnCode[] }>(`hsn?${new URLSearchParams({ q })}`).then((found) => found.codes);
 export const checkHsn = () => shop<HsnCheck>("hsn/check");
-export const setHsnFor = (ids: string[], hsn: string) =>
-  shop<{ changed: number }>("hsn", "POST", { ids, hsn });
+/** `before` holds the changes that undo it. */
+export const setHsnFor = (change: HsnChange) =>
+  shop<{ changed: number; before: HsnChange[] }>("hsn", "POST", change);
 export const makeBill = orderStep("bill");
 export const keepOrder = orderStep("keep");
 export const giveBack = (order: ShopOrder, paymentId: string) =>

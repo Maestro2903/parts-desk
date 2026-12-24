@@ -76,7 +76,7 @@ def save_profile(conn: Connection, new: dict) -> dict:
             phone = %(phone)s, email = %(email)s, tax_mode = %(tax_mode)s, gstin = %(gstin)s,
             gst_rate = %(gst_rate)s, hsn = %(hsn)s, prefix = %(prefix)s, footer = %(footer)s,
             upi_id = %(upi_id)s, place = %(place)s, pincode = %(pincode)s,
-            hsn_digits = %(hsn_digits)s, eway_limit_paise = %(eway_limit_paise)s""", new)
+            eway_limit_paise = %(eway_limit_paise)s""", new)
     return profile(conn)
 
 
