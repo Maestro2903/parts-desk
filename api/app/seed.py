@@ -162,5 +162,12 @@ def seed(conn: Connection) -> int:
 
 def refill(conn: Connection) -> None:
     """Put back demo stock a day after it was last sold, so the demo never runs dry."""
-    conn.execute("UPDATE parts SET stock_qty = demo_stock_qty, updated_at = now() "
-                 "WHERE stock_qty < demo_stock_qty AND updated_at < now() - interval '1 day'")
+    conn.execute("""
+        WITH due AS (
+            SELECT id, stock_qty AS before FROM parts
+            WHERE stock_qty < demo_stock_qty AND updated_at < now() - interval '1 day' FOR UPDATE),
+        filled AS (
+            UPDATE parts p SET stock_qty = demo_stock_qty, updated_at = now()
+            FROM due WHERE p.id = due.id RETURNING p.id, due.before, p.stock_qty AS after)
+        INSERT INTO part_changes (part_id, field, old_value, new_value, reason)
+        SELECT id, 'stock_qty', before, after, 'refill' FROM filled""")

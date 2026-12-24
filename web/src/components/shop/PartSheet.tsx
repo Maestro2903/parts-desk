@@ -1,10 +1,13 @@
-import { cn } from "cn";
-import { Plus, X } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
 import { CATEGORIES } from "@/components/categories";
+import { shrink } from "@/components/PartPhoto";
+import { field, PartForm } from "@/components/shop/PartForm";
+import { PhotoField } from "@/components/shop/PhotoField";
+import { StockMove } from "@/components/shop/StockMove";
 import { Status, StockLevel } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,15 +21,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   addPartName,
   loadPart,
+  photoUrl,
+  removePhoto,
+  savePhoto,
   removePartName,
   rupees,
   updatePart,
   when,
+  type Part,
   type PartDetail,
 } from "@/lib/api";
-
-export const field =
-  "h-10 w-full rounded-lg bg-muted px-3 text-base font-normal tabular-nums outline-none placeholder:text-muted-foreground focus-visible:bg-card focus-visible:ring-2 focus-visible:ring-ring sm:text-sm";
 
 /** Everything about one part, in a drawer, so the list behind it keeps its place. */
 export function PartSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
@@ -81,18 +85,14 @@ function Body(props: {
 }) {
   const { part, fits, names, sold_30d, orders, changes } = props.detail;
   const { signedIn, setPart } = useApp();
-  const [stock, setStock] = useState(String(part.stock_qty));
-  const [price, setPrice] = useState(String(part.price_paise / 100));
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const change = {
-    ...(stock !== "" && Number(stock) !== part.stock_qty && { stock_qty: Number(stock) }),
-    ...(Number(price) > 0 &&
-      Math.round(Number(price) * 100) !== part.price_paise && {
-        price_paise: Math.round(Number(price) * 100),
-      }),
+  const [editing, setEditing] = useState(false);
+  const saved = (next: Part) => {
+    setPart(next);
+    props.reload();
   };
-  const dirty = Object.keys(change).length > 0;
+  const margin = part.cost_paise == null ? null : part.price_paise - part.cost_paise;
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -108,9 +108,41 @@ function Body(props: {
   return (
     <>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+        {!part.active && (
+          <p className="border-b bg-muted px-5 py-3">Archived. Customers can't see or order it.</p>
+        )}
+        {signedIn ? (
+          <div className="border-b p-5">
+            <PhotoField
+              src={part.image && photoUrl(part, false)}
+              alt={`Photo of ${part.name}`}
+              busy={busy}
+              onRemove={() => void run(async () => saved(await removePhoto(part.id)))}
+              onPick={(file) =>
+                void run(async () => {
+                  saved(await savePhoto(part.id, await shrink(file)));
+                  toast.success("Photo saved");
+                })
+              }
+            />
+          </div>
+        ) : (
+          part.image && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={photoUrl(part, false)}
+              alt={`Photo of ${part.name}`}
+              className="h-52 w-full border-b bg-muted object-contain"
+            />
+          )
+        )}
         <dl className="grid grid-cols-3 divide-x border-b">
           {[
-            ["In stock", part.stock_qty, <StockLevel key="level" qty={part.stock_qty} />],
+            [
+              "In stock",
+              part.stock_qty,
+              <StockLevel key="level" qty={part.stock_qty} min={part.min_stock} />,
+            ],
             ["Price", rupees(part.price_paise), null],
             ["Sold, 30 days", sold_30d, null],
           ].map(([label, value, extra]) => (
@@ -125,56 +157,33 @@ function Body(props: {
         </dl>
 
         {signedIn && (
-          <form
-            id="part-form"
-            className="border-b p-5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!dirty) return;
-              void run(async () => {
-                setPart(await updatePart(part.id, change));
-                toast.success(`${part.name} saved`);
-                props.reload();
-              });
-            }}
-          >
-            <div className="grid grid-cols-2 gap-4">
-              <label className="grid gap-1.5 font-medium">
-                Count in stock
-                <input
-                  inputMode="numeric"
-                  value={stock}
-                  onChange={(event) => setStock(event.target.value.replace(/\D/g, "").slice(0, 5))}
-                  className={field}
-                />
-              </label>
-              <label className="grid gap-1.5 font-medium">
-                Price in rupees
-                <input
-                  inputMode="decimal"
-                  value={price}
-                  onChange={(event) =>
-                    setPrice(event.target.value.replace(/[^\d.]/g, "").slice(0, 9))
-                  }
-                  className={field}
-                />
-              </label>
-            </div>
-            <div className="mt-3 flex items-center gap-1.5">
-              <span className="mr-1 text-[0.8125rem] text-muted-foreground">New delivery:</span>
-              {[5, 10, 25].map((more) => (
-                <Button
-                  key={more}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setStock(String((Number(stock) || 0) + more))}
-                  type="button"
-                >
-                  +{more}
-                </Button>
+          <Section title="Change the stock">
+            <StockMove part={part} onSaved={saved} />
+          </Section>
+        )}
+
+        {signedIn && (
+          <Section title="Details">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 tabular-nums">
+              {[
+                ["Shelf", part.location || "Not set"],
+                [
+                  "Cost",
+                  part.cost_paise == null || margin === null
+                    ? "Not set"
+                    : `${rupees(part.cost_paise)}, so ${rupees(Math.abs(margin))} ${margin < 0 ? "lost" : "earned"} on each`,
+                ],
+                ["Low at", `${part.min_stock} or fewer`],
+                ["Sold by the", part.unit],
+                ...(part.notes ? [["Notes", part.notes]] : []),
+              ].map(([label, value]) => (
+                <div key={label} className="contents">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="wrap-anywhere whitespace-pre-line">{value}</dd>
+                </div>
               ))}
-            </div>
-          </form>
+            </dl>
+          </Section>
         )}
 
         <Section title="Names customers use">
@@ -271,23 +280,39 @@ function Body(props: {
         </Section>
 
         {signedIn && (
-          <Section title="Changes">
+          <Section title="History">
             {changes.length === 0 ? (
-              <p className="text-muted-foreground">Nobody has changed the price or count yet.</p>
+              <p className="text-muted-foreground">Nothing has changed yet.</p>
             ) : (
               <ul className="space-y-3">
                 {changes.map((item) => (
-                  <li key={item.id}>
-                    <p className="font-medium tabular-nums">
-                      {item.field === "added"
-                        ? "Added to the list"
-                        : item.field === "stock_qty"
-                          ? `Count ${item.old_value} to ${item.new_value}`
-                          : `Price ${rupees(item.old_value ?? 0)} to ${rupees(item.new_value)}`}
-                    </p>
-                    <p className="text-[0.8125rem] text-muted-foreground">
-                      {item.actor}, {when(item.created_at)}
-                    </p>
+                  <li key={item.id} className="flex items-baseline justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="font-medium wrap-anywhere">
+                        {item.order_id ? (
+                          <Link
+                            href={`/shop?order=${item.order_id}`}
+                            className="rounded outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {told(item)}
+                          </Link>
+                        ) : (
+                          told(item)
+                        )}
+                      </p>
+                      <p className="text-[0.8125rem] text-muted-foreground">
+                        {item.actor}, {when(item.created_at)}
+                        {item.field === "stock_qty" && item.note && `. ${item.note}`}
+                      </p>
+                    </div>
+                    {item.field === "stock_qty" && (
+                      <p className="shrink-0 text-right whitespace-nowrap tabular-nums">
+                        <span className="font-medium">
+                          {signed((item.new_value ?? 0) - (item.old_value ?? 0))}
+                        </span>
+                        <span className="ml-2 text-muted-foreground">{item.new_value} left</span>
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -296,26 +321,77 @@ function Body(props: {
         )}
       </div>
       {signedIn && (
-        <div
-          className={cn("flex shrink-0 justify-end gap-2 border-t px-5 py-3", !dirty && "hidden")}
-        >
+        <div className="flex shrink-0 justify-between gap-2 border-t px-5 py-3">
           <Button
-            variant="outline"
-            onClick={() => {
-              setStock(String(part.stock_qty));
-              setPrice(String(part.price_paise / 100));
-            }}
+            variant="ghost"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                saved(await updatePart(part.id, { active: !part.active }));
+                toast.success(part.active ? `${part.name} archived` : `${part.name} is back`);
+              })
+            }
+            className="-ml-3 text-muted-foreground"
           >
-            Discard
+            {part.active ? <Archive aria-hidden="true" /> : <ArchiveRestore aria-hidden="true" />}
+            {part.active ? "Archive" : "Put back in the shop"}
           </Button>
-          <Button type="submit" form="part-form" disabled={busy}>
-            {busy ? "Saving" : "Save changes"}
+          <Button onClick={() => setEditing(true)}>
+            <Pencil aria-hidden="true" />
+            Edit part
           </Button>
         </div>
       )}
+      <PartForm
+        open={editing}
+        editing={props.detail}
+        onClose={() => setEditing(false)}
+        onSaved={(next) => {
+          setEditing(false);
+          saved(next);
+          toast.success(`${next.name} saved`);
+        }}
+      />
     </>
   );
 }
+
+const signed = (change: number) => (change > 0 ? `+${change}` : String(change));
+
+const MOVES: Record<string, string> = {
+  delivery: "New delivery",
+  returned: "Customer returned",
+  damaged: "Damaged",
+  lost: "Lost or missing",
+  count: "Counted",
+  import: "Spreadsheet",
+  refill: "Demo refill",
+};
+
+const told = (item: PartDetail["changes"][number]) => {
+  const from = (value: number | null) => (value === null ? "not set" : rupees(value));
+  switch (item.field) {
+    case "stock_qty":
+      if (item.order_no) {
+        return item.reason === "sold"
+          ? `Sold in order ${item.order_no}`
+          : `Order ${item.order_no} cancelled`;
+      }
+      return MOVES[item.reason ?? "count"] ?? "Counted";
+    case "price_paise":
+      return `Price ${from(item.old_value)} to ${from(item.new_value)}`;
+    case "cost_paise":
+      return `Cost ${from(item.old_value)} to ${from(item.new_value)}`;
+    case "added":
+      return "Added to the list";
+    case "archived":
+      return "Archived";
+    case "restored":
+      return "Put back in the shop";
+    case "details":
+      return `Changed: ${item.note}`;
+  }
+};
 
 function Section(props: { title: string; children: React.ReactNode }) {
   return (

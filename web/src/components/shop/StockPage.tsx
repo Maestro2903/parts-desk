@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { ArrowDown, ArrowUp, ChevronRight, Download, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Download, Plus, Upload, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -10,7 +10,10 @@ import { matches, SearchBox } from "@/components/Catalogue";
 import { CATEGORIES, CATEGORY_IDS } from "@/components/categories";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
-import { AddPart } from "@/components/shop/AddPart";
+import { PartPhoto } from "@/components/PartPhoto";
+import { BulkBar } from "@/components/shop/BulkBar";
+import { download, ImportParts } from "@/components/shop/ImportParts";
+import { PartForm } from "@/components/shop/PartForm";
 import { PartSheet } from "@/components/shop/PartSheet";
 import { StockLevel } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
@@ -24,15 +27,15 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { rupees, updatePart, type Part } from "@/lib/api";
 
-const LOW = 3;
 const SIZES = [10, 25, 50, 100];
-type Level = "all" | "low" | "out";
+type Level = "all" | "low" | "out" | "archived";
 type SortBy = "name" | "category" | "stock_qty" | "price_paise";
 
 const fits: Record<Level, (part: Part) => boolean> = {
-  all: () => true,
-  low: (part) => part.stock_qty > 0 && part.stock_qty <= LOW,
-  out: (part) => part.stock_qty === 0,
+  all: (part) => part.active,
+  low: (part) => part.active && part.stock_qty > 0 && part.stock_qty <= part.min_stock,
+  out: (part) => part.active && part.stock_qty === 0,
+  archived: (part) => !part.active,
 };
 
 export function StockPage() {
@@ -62,7 +65,7 @@ function useView() {
   return {
     set,
     search: query.get("q") ?? "",
-    level: (level === "low" || level === "out" ? level : "all") as Level,
+    level: (level && level in fits ? level : "all") as Level,
     category,
     by: sort.replace("-", "") as SortBy,
     up: !sort.startsWith("-"),
@@ -72,39 +75,13 @@ function useView() {
   };
 }
 
-/** A spreadsheet reads a cell starting with = or + as a formula, so those are made plain text. */
-const cell = (value: string | number) => {
-  const text = String(value);
-  return `"${(/^[=+\-@\t]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
-};
-
-const download = (parts: Part[]) => {
-  const rows = [
-    ["Number", "Part", "Brand", "Category", "In stock", "Price (rupees)"],
-    ...parts.map((part) => [
-      part.sku,
-      part.name,
-      part.brand,
-      CATEGORIES[part.category].label,
-      part.stock_qty,
-      part.price_paise / 100,
-    ]),
-  ];
-  const file = new Blob(["\ufeff", rows.map((row) => row.map(cell).join(",")).join("\r\n")], {
-    type: "text/csv",
-  });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = "parts-desk-stock.csv";
-  link.click();
-  URL.revokeObjectURL(link.href);
-};
-
 function Stock() {
-  const { parts, partsFailed, reloadParts, setPart, signedIn, account } = useApp();
+  const { parts, everyPart, partsFailed, reloadParts, setPart, signedIn, account } = useApp();
   const view = useView();
   const [typed, setTyped] = useState(view.search);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const table = useRef<HTMLDivElement>(null);
   const { search, level, category, by, up, size } = view;
 
@@ -113,10 +90,10 @@ function Stock() {
   // Counts follow the search and category, so each tab says what it would show.
   const found = useMemo(
     () =>
-      (parts ?? []).filter(
+      (everyPart ?? []).filter(
         (part) => (!category || part.category === category) && matches(part, search),
       ),
-    [parts, search, category],
+    [everyPart, search, category],
   );
   const shown = useMemo(() => {
     const way = up ? 1 : -1;
@@ -132,6 +109,26 @@ function Stock() {
   }, [found, level, by, up]);
   const page = Math.min(view.page, Math.max(1, Math.ceil(shown.length / size)));
   const rows = shown.slice((page - 1) * size, page * size);
+  // Only what is listed can be changed, so a filter never leaves hidden parts ticked.
+  const chosen = signedIn ? shown.filter((part) => ticked.has(part.id)).map((part) => part.id) : [];
+  const allTicked = rows.length > 0 && rows.every((part) => ticked.has(part.id));
+  const tick = (ids: string[], on: boolean) =>
+    setTicked((now) => {
+      const next = new Set(now);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  const levels: [Level, string][] = [
+    ["all", "All"],
+    ["low", "Running low"],
+    ["out", "Out of stock"],
+    ...(signedIn && everyPart?.some(fits.archived)
+      ? ([["archived", "Archived"]] as [Level, string][])
+      : []),
+  ];
   const filtered = Boolean(search || category || level !== "all");
   const worth = (parts ?? []).reduce((sum, part) => sum + part.stock_qty * part.price_paise, 0);
 
@@ -188,7 +185,7 @@ function Stock() {
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       <PageBar
         title="Stock"
         note={parts ? `${parts.length} parts, worth ${rupees(worth)} at today's prices` : undefined}
@@ -203,6 +200,17 @@ function Stock() {
           <Download aria-hidden="true" />
           Download
         </Button>
+        {signedIn && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setImporting(true)}
+            className="max-md:hidden"
+          >
+            <Upload aria-hidden="true" />
+            Upload
+          </Button>
+        )}
         {signedIn ? (
           <Button size="sm" onClick={() => setAdding(true)}>
             <Plus aria-hidden="true" />
@@ -221,13 +229,7 @@ function Stock() {
           aria-label="Stock level"
           className="flex rounded-lg bg-muted p-0.5 max-sm:w-full"
         >
-          {(
-            [
-              ["all", "All"],
-              ["low", "Running low"],
-              ["out", "Out of stock"],
-            ] as const
-          ).map(([id, label]) => (
+          {levels.map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -313,8 +315,37 @@ function Stock() {
           <table className="w-full border-separate border-spacing-0">
             <thead>
               <tr>
+                {signedIn && (
+                  <th className="sticky top-0 z-10 w-10 bg-card pl-3 max-sm:hidden shadow-[inset_0_-1px_0_var(--border)]">
+                    <Tick
+                      label="Tick every part on this page"
+                      checked={allTicked}
+                      some={!allTicked && rows.some((part) => ticked.has(part.id))}
+                      onChange={(on) =>
+                        tick(
+                          rows.map((part) => part.id),
+                          on,
+                        )
+                      }
+                    />
+                  </th>
+                )}
+                <th
+                  scope="col"
+                  className="sticky top-0 z-10 w-9 bg-card pl-2 text-right sm:w-12 sm:px-3 text-[0.8125rem] font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]"
+                >
+                  No.
+                </th>
                 {heading("name", "Part")}
                 {heading("category", "Category", "hidden md:table-cell")}
+                {signedIn && (
+                  <th
+                    scope="col"
+                    className="sticky top-0 z-10 hidden bg-card px-3 text-left text-[0.8125rem] font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)] xl:table-cell"
+                  >
+                    Shelf
+                  </th>
+                )}
                 {heading("stock_qty", "In stock")}
                 {heading("price_paise", "Price", "text-right")}
                 <th className="sticky top-0 z-10 hidden w-10 bg-card shadow-[inset_0_-1px_0_var(--border)] sm:table-cell">
@@ -323,36 +354,53 @@ function Stock() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((part) => {
-                const { icon: Icon, label } = CATEGORIES[part.category];
+              {rows.map((part, index) => {
+                const { label } = CATEGORIES[part.category];
                 return (
                   <tr
                     key={part.id}
                     onClick={(event) => {
-                      if ((event.target as HTMLElement).closest("button, input")) return;
+                      if ((event.target as HTMLElement).closest("button, input, label")) return;
                       view.set({ part: part.id }, true);
                     }}
                     className={cn(
                       "group cursor-pointer [&>td]:border-b [&>td]:px-3 [&>td]:transition-colors hover:[&>td]:bg-muted/60",
-                      view.part === part.id && "[&>td]:bg-accent",
+                      (view.part === part.id || ticked.has(part.id)) && "[&>td]:bg-accent",
                     )}
                   >
-                    <td className="h-14">
+                    {signedIn && (
+                      <td className="pr-0! max-sm:hidden">
+                        <Tick
+                          label={`Tick ${part.name}`}
+                          checked={ticked.has(part.id)}
+                          onChange={(on) => tick([part.id], on)}
+                        />
+                      </td>
+                    )}
+                    <td className="text-right text-muted-foreground tabular-nums max-sm:pr-0! max-sm:pl-2!">
+                      {(page - 1) * size + index + 1}
+                    </td>
+                    <td className="h-14 py-2">
                       <button
                         type="button"
                         onClick={() => view.set({ part: part.id }, true)}
                         className="flex items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground max-sm:hidden">
-                          <Icon className="size-4.5" strokeWidth={1.75} aria-hidden="true" />
-                        </span>
+                        <PartPhoto part={part} className="size-10" />
                         <span className="min-w-0">
                           <span className="block leading-snug font-medium">{part.name}</span>
-                          <span className="text-xs text-muted-foreground">{part.sku}</span>
+                          <span className="text-xs text-muted-foreground max-sm:hidden">
+                            {part.sku}
+                          </span>
                         </span>
                       </button>
                     </td>
                     <td className="hidden text-muted-foreground md:table-cell">{label}</td>
+                    {signedIn && (
+                      <td className="hidden text-muted-foreground xl:table-cell">
+                        {part.location}
+                      </td>
+                    )}
                     <td>
                       <span className="flex items-center gap-2">
                         <Cell
@@ -364,7 +412,11 @@ function Stock() {
                           className="-ml-2"
                           onSave={(stock_qty) => save(part, { stock_qty })}
                         />
-                        <StockLevel qty={part.stock_qty} className="max-sm:hidden" />
+                        <StockLevel
+                          qty={part.stock_qty}
+                          min={part.min_stock}
+                          className="max-sm:hidden"
+                        />
                       </span>
                     </td>
                     <td className="text-right">
@@ -376,6 +428,7 @@ function Stock() {
                         editable={signedIn}
                         decimals
                         className="-mr-2 text-right"
+                        min={1}
                         onSave={(price) => save(part, { price_paise: Math.round(price * 100) })}
                       />
                     </td>
@@ -406,10 +459,30 @@ function Stock() {
       )}
 
       <PartSheet id={view.part} onClose={() => view.set({ part: null }, true)} />
-      <AddPart
+      {chosen.length > 0 && (
+        <BulkBar
+          ids={chosen}
+          archived={level === "archived"}
+          onClear={() => setTicked(new Set())}
+          onDone={() => {
+            setTicked(new Set());
+            reloadParts();
+          }}
+        />
+      )}
+      <ImportParts
+        open={importing}
+        onClose={() => setImporting(false)}
+        onSaved={(count) => {
+          setImporting(false);
+          reloadParts();
+          toast.success(`${count} ${count === 1 ? "part" : "parts"} saved from the file`);
+        }}
+      />
+      <PartForm
         open={adding}
         onClose={() => setAdding(false)}
-        onAdded={(part) => {
+        onSaved={(part) => {
           setAdding(false);
           reloadParts();
           toast.success(`${part.name} added`);
@@ -427,6 +500,7 @@ function Cell(props: {
   shown: string;
   editable: boolean;
   decimals?: boolean;
+  min?: number;
   className?: string;
   onSave: (value: number) => Promise<void>;
 }) {
@@ -450,7 +524,12 @@ function Cell(props: {
   }
   const commit = async () => {
     const value = Number(text);
-    if (text.trim() === "" || !Number.isFinite(value) || value === props.value)
+    if (
+      text.trim() === "" ||
+      !Number.isFinite(value) ||
+      value < (props.min ?? 0) ||
+      value === props.value
+    )
       return setText(null);
     setBusy(true);
     await props.onSave(value);
@@ -478,5 +557,27 @@ function Cell(props: {
         props.className,
       )}
     />
+  );
+}
+
+function Tick(props: {
+  label: string;
+  checked: boolean;
+  some?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="-m-2 grid size-8 cursor-pointer place-items-center">
+      <input
+        type="checkbox"
+        aria-label={props.label}
+        checked={props.checked}
+        ref={(box) => {
+          if (box) box.indeterminate = props.some ?? false;
+        }}
+        onChange={(event) => props.onChange(event.target.checked)}
+        className="size-4 cursor-pointer accent-primary"
+      />
+    </label>
   );
 }

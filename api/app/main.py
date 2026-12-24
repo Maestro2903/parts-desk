@@ -10,10 +10,11 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StringConstraints
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from . import orders, shop
+from . import orders, photos, shop
 from .config import Settings, get_settings
 from .db import make_pool, migrate
 from .embeddings import fill_missing, make_embedder
@@ -55,22 +56,83 @@ class ShopUser:
     customer_id: str | None = None
 
 
-class PartUpdate(BaseModel):
-    stock_qty: int | None = Field(default=None, ge=0, le=99999)
-    price_paise: int | None = Field(default=None, ge=0, le=100_000_00)
-
-
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)]
+PartTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=90)]
+Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+Kind = Literal["brakes", "cables", "engine", "filters", "drive", "body", "electrical", "oils",
+               "tyres"]
+Unit = Literal["piece", "set", "pair", "bottle", "kit"]
+Price = Annotated[int, Field(ge=100, le=100_000_00)]
+Cost = Annotated[int, Field(ge=0, le=100_000_00)]
+Count = Annotated[int, Field(ge=0, le=99999)]
+Bike = Annotated[str, AfterValidator(lambda name: known_bike(name))]
+
+
+def known_bike(name: str) -> str:
+    if name not in VEHICLES:
+        raise ValueError("Choose a bike from the list.")
+    return name
+
+
+class PartUpdate(BaseModel):
+    """Only the fields that are sent change. The part number never does."""
+    name: PartTitle = None
+    brand: Words = None
+    category: Kind = None
+    unit: Unit = None
+    price_paise: Price = None
+    cost_paise: Cost | None = None
+    stock_qty: Count = None
+    min_stock: Count = None
+    location: Short = None
+    notes: Note = None
+    vehicles: list[Bike] = None
+    active: bool = None
 
 
 class NewPart(BaseModel):
     name: Words
-    category: Literal["brakes", "cables", "engine", "filters", "drive", "body", "electrical",
-                      "oils", "tyres"]
-    price_paise: int = Field(ge=100, le=100_000_00)
-    stock_qty: int = Field(ge=0, le=99999)
-    vehicle: str | None = None
+    category: Kind
+    price_paise: Price
+    stock_qty: Count
+    brand: Words = "Shop"
+    unit: Unit = "piece"
+    cost_paise: Cost | None = None
+    min_stock: Count = 3
+    location: Short = ""
+    notes: Note = ""
+    vehicles: list[Bike] = []
     names: list[Words] = Field(default=[], max_length=20)
+
+
+class StockMove(BaseModel):
+    reason: Literal["delivery", "returned", "damaged", "lost", "count"]
+    qty: int = Field(ge=0, le=99999)
+    note: Short = ""
+
+
+class Bulk(BaseModel):
+    ids: list[UUID] = Field(min_length=1, max_length=500)
+    price_percent: float | None = Field(default=None, ge=-90, le=500)
+    min_stock: Count | None = None
+    active: bool | None = None
+
+
+class ImportRow(BaseModel):
+    sku: Short = ""
+    name: PartTitle
+    category: Kind
+    price_paise: Price
+    stock_qty: Count
+    brand: Words | None = None
+    min_stock: Count | None = None
+    location: Short | None = None
+
+
+class Import(BaseModel):
+    rows: list[ImportRow] = Field(min_length=1, max_length=2000)
+    save: bool = False
 
 
 class PartName(BaseModel):
@@ -176,9 +238,12 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                authorization: Annotated[str, Header()] = "",
                x_chat_session: Annotated[str, Header(max_length=100)] = "") -> ShopUser:
         """Stock and totals are open to someone who hasn't chatted yet. They own no orders."""
-        if not authorization and not x_chat_session:
+        try:
+            return shop_user(d, authorization, x_chat_session)
+        except HTTPException:
+            if authorization:
+                raise
             return ShopUser("", "Visitor", str(UUID(int=0)))
-        return shop_user(d, authorization, x_chat_session)
 
     def reachable(order_id: UUID, d: Annotated[Desk, Depends(desk)],
                   user: Annotated[ShopUser, Depends(shop_user)]) -> UUID:
@@ -256,52 +321,111 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         return conversation(d, customer, after)
 
     @app.get("/api/parts")
-    def search_parts(d: DeskDep, search: str = "", limit: int = 20):
+    def every_part(d: DeskDep):
         with d.pool.connection() as conn:
-            return {"parts": conn.execute("""
-                SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty
-                FROM parts WHERE active AND (name ILIKE %(s)s OR sku ILIKE %(s)s)
-                ORDER BY name LIMIT %(n)s""",
-                {"s": f"%{search[:60]}%", "n": max(1, min(limit, 200))}).fetchall()}
+            return {"parts": shop.list_parts(conn, staff=False)}
+
+    @app.get("/api/parts/{part_id}/photo")
+    def photo(part_id: UUID, d: DeskDep, small: bool = False):
+        with d.pool.connection() as conn:
+            data = photos.read(conn, part_id, small)
+        if not data:
+            raise HTTPException(404, "This part has no photo.")
+        # The address holds a hash of the photo, so a browser can keep it for good.
+        return Response(data, media_type="image/webp",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     @app.get("/api/staff/summary")
     def summary(d: DeskDep, user: Viewer,
                 days: Annotated[int, Query(ge=1, le=90)] = 14):
         with d.pool.connection() as conn:
-            found = shop.summary(conn, days)
+            totals = shop.summary(conn, days)
             # What the AI costs is the shop's business, not a visitor's.
-            found["model"] = None if user.customer_id else shop.model_use(conn, days)
-        return found
+            totals["model"] = None if user.customer_id else shop.model_use(conn, days)
+        return totals
 
     def staff_only(user: Shop) -> ShopUser:
         if user.customer_id:
-            raise HTTPException(403, "Sign in as staff to change parts.")
+            raise HTTPException(403, "Sign in as staff to do that.")
         return user
 
     Staff = Annotated[ShopUser, Depends(staff_only)]
 
-    @app.get("/api/staff/parts/{part_id}")
-    def one_part(part_id: UUID, d: DeskDep, user: Viewer):
+    @app.get("/api/staff/parts")
+    def staff_parts(d: DeskDep, user: Viewer):
         with d.pool.connection() as conn:
-            found = shop.part_detail(conn, part_id, user.customer_id)
-        if not found:
-            raise HTTPException(404, "Part not found.")
-        return found
+            return {"parts": shop.list_parts(conn, staff=not user.customer_id)}
 
-    @app.patch("/api/staff/parts/{part_id}")
-    def update_part(part_id: UUID, body: PartUpdate, d: DeskDep, user: Staff):
-        with d.pool.connection() as conn:
-            part = shop.update_part(conn, part_id, user.id, body.model_dump(exclude_none=True))
+    def found(part: dict | None) -> dict:
         if not part:
             raise HTTPException(404, "Part not found.")
         return part
 
+    @app.get("/api/staff/parts/{part_id}")
+    def one_part(part_id: UUID, d: DeskDep, user: Viewer):
+        with d.pool.connection() as conn:
+            return found(shop.part_detail(conn, part_id, user.customer_id))
+
+    @app.patch("/api/staff/parts/{part_id}")
+    def update_part(part_id: UUID, body: PartUpdate, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return found(shop.update_part(conn, part_id, user.id,
+                                          body.model_dump(exclude_unset=True)))
+
+    @app.post("/api/staff/parts/{part_id}/stock")
+    def move_stock(part_id: UUID, body: StockMove, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return found(shop.move_stock(conn, part_id, user.id, body.reason, body.qty, body.note))
+
     @app.post("/api/staff/parts", status_code=201)
     def add_part(body: NewPart, d: DeskDep, user: Staff):
-        if body.vehicle and body.vehicle not in VEHICLES:
-            raise HTTPException(422, "Choose a bike from the list.")
         with d.pool.connection() as conn:
             return shop.add_part(conn, user.id, **body.model_dump())
+
+    @app.post("/api/staff/parts/bulk")
+    def bulk(body: Bulk, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return {"changed": shop.bulk(conn, user.id, **body.model_dump())}
+
+    @app.post("/api/staff/parts/import")
+    def import_parts(body: Import, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            rows = [row.model_dump() for row in body.rows]
+            return {"rows": shop.import_parts(conn, user.id, rows, body.save)}
+
+    @app.put("/api/staff/parts/{part_id}/photo")
+    async def set_photo(part_id: UUID, request: Request, d: DeskDep, user: Staff):
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > photos.MAX_BYTES:
+                raise HTTPException(413, "That photo is over 4 MB. Use a smaller one.")
+
+        def store():
+            photo, thumb = photos.clean(bytes(data))
+            with d.pool.connection() as conn:
+                found(shop.get_part(conn, part_id))
+                photos.save(conn, part_id, user.id, photo, thumb)
+                return shop.get_part(conn, part_id)
+        return await run_in_threadpool(store)
+
+    @app.delete("/api/staff/parts/{part_id}/photo")
+    def remove_photo(part_id: UUID, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            photos.remove(conn, found(shop.get_part(conn, part_id))["id"], user.id)
+            return shop.get_part(conn, part_id)
+
+    @app.get("/api/staff/customers")
+    def customers(d: DeskDep, user: Staff, search: Annotated[str, Query(max_length=60)] = "",
+                  page: Annotated[int, Query(ge=1, le=10000)] = 1,
+                  size: Annotated[int, Query(ge=1, le=100)] = 25):
+        with d.pool.connection() as conn:
+            return shop.customers(conn, search, page, size)
+
+    @app.get("/api/staff/customers/{customer_id}")
+    def customer_orders(customer_id: UUID, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return {"orders": shop.customer_orders(conn, customer_id)}
 
     @app.post("/api/staff/parts/{part_id}/names", status_code=201)
     def add_name(part_id: UUID, body: PartName, d: DeskDep, user: Staff):
@@ -327,12 +451,15 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                     search: Annotated[str, Query(max_length=60)] = "",
                     page: Annotated[int, Query(ge=1, le=10000)] = 1,
                     size: Annotated[int, Query(ge=1, le=100)] = 20):
-        scope = {"c": user.customer_id, "s": status, "q": shop.like(search),
+        # Declined and cancelled orders share a tab.
+        shown = ["rejected", "cancelled"] if status == "rejected" else [status]
+        scope = {"c": user.customer_id, "s": shown, "q": shop.like(search),
                  "n": size, "skip": (page - 1) * size}
         with d.pool.connection() as conn:
             counts = conn.execute("""
-                SELECT status, count(*) AS n FROM orders
-                WHERE (%(c)s::uuid IS NULL OR customer_id = %(c)s::uuid) GROUP BY status""",
+                SELECT CASE status WHEN 'cancelled' THEN 'rejected' ELSE status END AS status,
+                       count(*) AS n FROM orders
+                WHERE (%(c)s::uuid IS NULL OR customer_id = %(c)s::uuid) GROUP BY 1""",
                 scope).fetchall()
             rows = conn.execute("""
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
@@ -341,7 +468,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                         FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                         WHERE l.order_id = o.id) AS items
                 FROM orders o JOIN customers c ON c.id = o.customer_id
-                WHERE o.status = %(s)s AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
+                WHERE o.status = ANY(%(s)s) AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
                   AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s OR EXISTS (
                       SELECT 1 FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                       WHERE l.order_id = o.id AND (p.name ILIKE %(q)s OR l.raw_text ILIKE %(q)s)))
@@ -374,6 +501,10 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.post("/api/staff/orders/{order_id}/reject")
     def reject(order_id: OrderId, body: Rejection, d: DeskDep, user: Shop):
         return d.reject(order_id, user.id, body.version, body.reason)
+
+    @app.post("/api/staff/orders/{order_id}/cancel")
+    def cancel(order_id: OrderId, body: Rejection, d: DeskDep, user: Shop):
+        return d.cancel(order_id, user.id, body.version, body.reason)
 
     @app.put("/api/staff/orders/{order_id}/lines")
     def edit(order_id: OrderId, body: Edit, d: DeskDep, user: Shop):

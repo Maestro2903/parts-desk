@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES, CATEGORY_IDS } from "@/components/categories";
+import { PartPhoto } from "@/components/PartPhoto";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { loadParts, rupees, type Category, type Part } from "@/lib/api";
@@ -131,7 +132,6 @@ export function Catalogue({ onPick }: { onPick: (name: string) => void }) {
         ) : (
           <ul className="py-1.5">
             {shown.map((part) => {
-              const Icon = CATEGORIES[part.category].icon;
               return (
                 <li key={part.id} className="px-1.5">
                   <button
@@ -139,17 +139,7 @@ export function Catalogue({ onPick }: { onPick: (name: string) => void }) {
                     onClick={() => onPick(part.name)}
                     className="group flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground group-hover:bg-card">
-                      <Icon
-                        className="size-4.5 group-hover:hidden"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                      <Plus
-                        className="hidden size-4.5 text-foreground group-hover:block"
-                        aria-hidden="true"
-                      />
-                    </span>
+                    <PartPhoto part={part} className="size-9 group-hover:bg-card" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate leading-snug font-medium" title={part.name}>
                         {part.name}
@@ -158,7 +148,13 @@ export function Catalogue({ onPick }: { onPick: (name: string) => void }) {
                         {part.stock_qty ? `${part.stock_qty} in stock` : "Out of stock"}
                       </span>
                     </span>
-                    <span className="font-medium tabular-nums">{rupees(part.price_paise)}</span>
+                    <span className="grid justify-items-end font-medium tabular-nums">
+                      {rupees(part.price_paise)}
+                      <Plus
+                        className="size-3.5 text-muted-foreground opacity-50 transition-opacity group-hover:opacity-100"
+                        aria-hidden="true"
+                      />
+                    </span>
                   </button>
                 </li>
               );

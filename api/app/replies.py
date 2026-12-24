@@ -50,6 +50,10 @@ T = {
         "en": "Sorry, the shop can't take order #{no}.",
         "ta": "மன்னிக்கவும், ஆர்டர் #{no} கடையால் ஏற்க முடியவில்லை.",
         "hi": "माफ़ कीजिए, दुकान ऑर्डर #{no} नहीं ले सकती।"},
+    "cancelled": {
+        "en": "The shop has cancelled order #{no}.",
+        "ta": "ஆர்டர் #{no} கடையால் ரத்து செய்யப்பட்டது.",
+        "hi": "दुकान ने ऑर्डर #{no} रद्द कर दिया है।"},
     "change_sent": {
         "en": "I've passed your change for order #{no} to the shop. They will check it.",
         "ta": "ஆர்டர் #{no} மாற்றத்தை கடைக்கு சொல்லிவிட்டேன். அவர்கள் பார்ப்பார்கள்.",

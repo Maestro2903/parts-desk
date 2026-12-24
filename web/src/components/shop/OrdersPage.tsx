@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   ApiError,
   approveOrder,
+  cancelOrder,
   declineOrder,
   loadOrder,
   loadQueue,
@@ -173,7 +174,8 @@ function OrdersDesk() {
     void (async () => {
       const linked = new URLSearchParams(location.search).get("order");
       const found = linked ? await open(linked) : undefined;
-      const status = found?.order.status ?? "awaiting_approval";
+      const linkedTo = found?.order.status ?? "awaiting_approval";
+      const status = linkedTo === "cancelled" ? "rejected" : linkedTo;
       setTab(status);
       if (found) setPane("order");
       const list = await refresh(status, "", 1);
@@ -459,6 +461,7 @@ function OrdersDesk() {
                 onSave={(lines: LineEdit[]) => void act((order) => saveLines(order, lines))}
                 onApprove={approve}
                 onDecline={(reason) => void act((order) => declineOrder(order, reason))}
+                onCancel={(reason) => void act((order) => cancelOrder(order, reason))}
                 onNext={tab === "awaiting_approval" && next ? () => void open(next.id) : null}
               />
             </div>

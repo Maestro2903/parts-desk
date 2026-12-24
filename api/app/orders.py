@@ -123,15 +123,30 @@ def snapshot(conn: Connection, order_id) -> dict:
                       for x in order["lines"]]}
 
 
-def _lock_for_staff(conn: Connection, order_id, version: int) -> dict:
+def _lock_for_staff(conn: Connection, order_id, version: int,
+                    status: str = "awaiting_approval") -> dict:
     order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id,)).fetchone()
     if not order:
         raise OrderError("Order not found.")
-    if order["status"] != "awaiting_approval":
+    if order["status"] != status:
         raise OrderError(f"This order is {order['status'].replace('_', ' ')}, so it can't change.")
     if order["version"] != version:
         raise OrderError("This order changed since you opened it. Check it again.", "stale")
     return order
+
+
+def _move_stock(conn: Connection, order_id, staff_id, sign: int, reason: str) -> None:
+    """Take or return an order's parts, and write it in each part's history."""
+    conn.execute("""
+        WITH moved AS (
+            UPDATE parts p SET stock_qty = p.stock_qty + %(sign)s * need.qty, updated_at = now()
+            FROM (SELECT part_id, sum(qty)::int AS qty FROM order_lines
+                  WHERE order_id = %(o)s GROUP BY part_id) AS need
+            WHERE p.id = need.part_id
+            RETURNING p.id, p.stock_qty AS after, p.stock_qty - %(sign)s * need.qty AS before)
+        INSERT INTO part_changes (part_id, staff_id, field, old_value, new_value, reason, order_id)
+        SELECT id, %(s)s, 'stock_qty', before, after, %(r)s, %(o)s FROM moved""",
+        {"o": order_id, "s": staff_id, "sign": sign, "r": reason})
 
 
 def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
@@ -151,15 +166,27 @@ def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
                          "price_changed")
     if any(not x["stock_ok"] for x in get_lines(conn, order_id)):
         raise OrderError("There isn't enough stock for this order.", "stock")
-    conn.execute("""
-        UPDATE parts p SET stock_qty = p.stock_qty - need.qty, updated_at = now()
-        FROM (SELECT part_id, sum(qty) AS qty FROM order_lines WHERE order_id = %s GROUP BY part_id)
-             AS need WHERE p.id = need.part_id""", (order_id,))
+    _move_stock(conn, order_id, staff_id, -1, "sold")
     conn.execute("""
         UPDATE orders SET status = 'confirmed', approved_by = %s, approved_at = now(),
                version = version + 1, needs_person = false, updated_at = now() WHERE id = %s""",
         (staff_id, order_id))
     log_event(conn, order_id, f"staff:{staff_id}", "approved", before, snapshot(conn, order_id))
+    return get_order(conn, order_id)
+
+
+def cancel(conn: Connection, order_id, staff_id, version: int, reason: str) -> dict:
+    """Undo a confirmed order and put its parts back in stock."""
+    _lock_for_staff(conn, order_id, version, "confirmed")
+    conn.execute("""
+        SELECT id FROM parts WHERE id IN (SELECT part_id FROM order_lines WHERE order_id = %s)
+        ORDER BY id FOR UPDATE""", (order_id,))
+    before = snapshot(conn, order_id)
+    _move_stock(conn, order_id, staff_id, 1, "cancelled")
+    conn.execute("""
+        UPDATE orders SET status = 'cancelled', person_reasons = ARRAY[%s::text],
+               version = version + 1, updated_at = now() WHERE id = %s""", (reason, order_id))
+    log_event(conn, order_id, f"staff:{staff_id}", "cancelled", before, {"reason": reason})
     return get_order(conn, order_id)
 
 

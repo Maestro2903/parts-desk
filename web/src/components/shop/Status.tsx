@@ -5,6 +5,7 @@ const LOOK = {
   awaiting_approval: ["To approve", "bg-[#3b82f6]"],
   confirmed: ["Confirmed", "bg-[#17966c]"],
   rejected: ["Declined", "bg-[#d5453b]"],
+  cancelled: ["Cancelled", "bg-input"],
   look: ["Needs a look", "bg-[#e29a1f]"],
 } as const;
 
@@ -24,8 +25,9 @@ export function Status(props: { status: OrderStatus; look?: boolean; plain?: boo
   );
 }
 
-export function StockLevel({ qty, className }: { qty: number; className?: string }) {
-  if (qty > 3) return null;
+export function StockLevel(props: { qty: number; min: number; className?: string }) {
+  const { qty, min, className } = props;
+  if (qty > min) return null;
   return (
     <span
       className={cn(

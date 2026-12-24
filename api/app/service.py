@@ -175,6 +175,13 @@ class Desk:
                          say("rejected", order["language"], no=order["order_no"]))
             return order
 
+    def cancel(self, order_id, staff_id, version: int, reason: str) -> dict:
+        with self.pool.connection() as conn:
+            order = orders.cancel(conn, order_id, staff_id, version, reason)
+            self._notify(conn, order, "text",
+                         say("cancelled", order["language"], no=order["order_no"]))
+            return order
+
     def edit(self, order_id, staff_id, version: int, lines: list[dict]) -> dict:
         with self.pool.connection() as conn:
             return orders.edit(conn, order_id, staff_id, version, lines)

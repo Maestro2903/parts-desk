@@ -42,12 +42,20 @@ export type Part = {
   unit: string;
   price_paise: number;
   stock_qty: number;
+  min_stock: number;
+  /** Changes with the photo. Null when there is none. */
+  image: string | null;
+  active: boolean;
+  /** Only sent to signed-in staff. */
+  location?: string;
+  notes?: string;
+  cost_paise?: number | null;
 };
 
 export type Category =
   "brakes" | "cables" | "engine" | "filters" | "drive" | "body" | "electrical" | "oils" | "tyres";
 
-export type OrderStatus = "awaiting_approval" | "confirmed" | "rejected";
+export type OrderStatus = "awaiting_approval" | "confirmed" | "rejected" | "cancelled";
 
 export type QueueOrder = {
   id: string;
@@ -100,7 +108,7 @@ export type ShopOrder = {
 export type ShopMessage = ChatMessage & { about_this_order: boolean };
 export type OrderEvent = {
   id: number;
-  action: "submitted" | "flagged" | "edited" | "approved" | "rejected";
+  action: "submitted" | "flagged" | "edited" | "approved" | "rejected" | "cancelled";
   actor: string;
   created_at: string;
   after: { reason?: string; total_paise?: number } | null;
@@ -126,6 +134,7 @@ export type Summary = {
 export type PartDetail = {
   part: Part;
   fits: string[];
+  vehicles: string[];
   names: { id: number; alias: string; language: string }[];
   sold_30d: number;
   orders: {
@@ -138,9 +147,14 @@ export type PartDetail = {
   }[];
   changes: {
     id: number;
-    field: "stock_qty" | "price_paise" | "added";
+    field:
+      "stock_qty" | "price_paise" | "cost_paise" | "added" | "details" | "archived" | "restored";
     old_value: number | null;
-    new_value: number;
+    new_value: number | null;
+    reason: string | null;
+    note: string;
+    order_id: string | null;
+    order_no: number | null;
     created_at: string;
     actor: string;
   }[];
@@ -150,8 +164,48 @@ export type NewPart = {
   category: Category;
   price_paise: number;
   stock_qty: number;
-  vehicle: string | null;
+  brand: string;
+  unit: string;
+  cost_paise: number | null;
+  min_stock: number;
+  location: string;
+  notes: string;
+  vehicles: string[];
   names: string[];
+};
+export type PartChange = Partial<Omit<NewPart, "names"> & { active: boolean }>;
+export type MoveReason = "delivery" | "returned" | "damaged" | "lost" | "count";
+export type ImportRow = {
+  sku: string;
+  name: string;
+  category: Category;
+  price_paise: number;
+  stock_qty: number;
+  brand?: string;
+  min_stock?: number;
+  location?: string;
+};
+export type ImportResult = {
+  kind: "new" | "changed" | "same" | "problem";
+  name: string;
+  problem: string | null;
+  changes: { field: string; old: string | number; new: string | number }[];
+};
+export type Customer = {
+  id: string;
+  name: string;
+  language: "en" | "ta" | "hi";
+  orders: number;
+  spent_paise: number;
+  last_order: string;
+};
+export type CustomerOrder = {
+  id: string;
+  order_no: number;
+  status: OrderStatus;
+  total_paise: number;
+  created_at: string;
+  items: string[] | null;
 };
 export type LineEdit = { line_id: string | null; part_id: string | null; qty: number | null };
 
@@ -225,8 +279,7 @@ export const hasChat = () => localStorage.getItem(KEY) !== null;
 export const forgetChat = () => localStorage.removeItem(KEY);
 export const readMessages = (after: number) => chat(after);
 export const sendMessage = (after: number, id: string, text: string) => chat(after, { id, text });
-export const loadParts = () =>
-  call<{ parts: Part[] }>("/api/parts?limit=200").then((found) => found.parts);
+export const loadParts = () => call<{ parts: Part[] }>("/api/parts").then((found) => found.parts);
 
 // The shop side. Staff are known by a cookie; a visitor only by their own chat.
 const shop = <T>(path: string, method = "GET", body?: unknown) =>
@@ -248,8 +301,34 @@ export const addPartName = (id: string, name: string) =>
   shop<PartDetail>(`parts/${id}/names`, "POST", { name });
 export const removePartName = (id: string, nameId: number) =>
   shop<PartDetail>(`parts/${id}/names/${nameId}`, "DELETE");
-export const updatePart = (id: string, change: { stock_qty?: number; price_paise?: number }) =>
+export const updatePart = (id: string, change: PartChange) =>
   shop<Part>(`parts/${id}`, "PATCH", change);
+export const loadShopParts = () => shop<{ parts: Part[] }>("parts").then((found) => found.parts);
+export const moveStock = (id: string, reason: MoveReason, qty: number, note: string) =>
+  shop<Part>(`parts/${id}/stock`, "POST", { reason, qty, note });
+export const changeParts = (
+  ids: string[],
+  change: { price_percent?: number; min_stock?: number; active?: boolean },
+) => shop<{ changed: number }>("parts/bulk", "POST", { ids, ...change });
+export const importParts = (rows: ImportRow[], save: boolean) =>
+  shop<{ rows: ImportResult[] }>("parts/import", "POST", { rows, save });
+export const savePhoto = (id: string, photo: Blob) =>
+  call<Part>(`/api/staff/parts/${id}/photo`, {
+    method: "PUT",
+    body: photo,
+    headers: { "Content-Type": photo.type },
+  });
+export const removePhoto = (id: string) => shop<Part>(`parts/${id}/photo`, "DELETE");
+export const photoUrl = (part: Pick<Part, "id" | "image">, small: boolean) =>
+  `/api/parts/${part.id}/photo?v=${part.image}${small ? "&small=true" : ""}`;
+export const loadCustomers = (search: string, page: number, size: number) =>
+  shop<{ customers: Customer[]; total: number }>(
+    `customers?${new URLSearchParams({ search, page: String(page), size: String(size) })}`,
+  );
+export const loadCustomerOrders = (id: string) =>
+  shop<{ orders: CustomerOrder[] }>(`customers/${id}`).then((found) => found.orders);
+export const cancelOrder = (order: ShopOrder, reason: string) =>
+  shop<ShopOrder>(`orders/${order.id}/cancel`, "POST", { version: order.version, reason });
 export const loadOrder = (id: string) =>
   shop<{ order: ShopOrder; messages: ShopMessage[]; events: OrderEvent[] }>(`orders/${id}`);
 export const saveLines = (order: ShopOrder, lines: LineEdit[]) =>

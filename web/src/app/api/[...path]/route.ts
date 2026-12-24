@@ -30,7 +30,11 @@ async function forward(request: Request): Promise<Response> {
       status: answer.status,
       headers: {
         "content-type": answer.headers.get("content-type") ?? "application/json",
-        "cache-control": "no-store",
+        // Photos are named by their content, so they can be kept. Nothing else can.
+        "cache-control":
+          (answer.headers.get("content-type")?.startsWith("image/") &&
+            answer.headers.get("cache-control")) ||
+          "no-store",
       },
     });
   } catch {

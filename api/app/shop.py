@@ -2,23 +2,48 @@
 
 import re
 
-from psycopg import Connection
+from psycopg import Connection, sql
 
 from .text import VEHICLES, script_language
 
 CODE = {"brakes": "BRK", "cables": "CBL", "engine": "ENG", "filters": "FLT", "drive": "DRV",
         "body": "BDY", "electrical": "ELC", "oils": "OIL", "tyres": "TYR"}
-LOW = 3
+LABELS = {"name": "name", "brand": "brand", "category": "category", "unit": "unit",
+          "min_stock": "low stock level", "location": "shelf", "notes": "notes"}
+ADDS, TAKES = ("delivery", "returned"), ("damaged", "lost")
 
 
 class PartError(Exception):
     pass
 
 
-def get_part(conn: Connection, part_id) -> dict | None:
-    return conn.execute("""
-        SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty
-        FROM parts WHERE id = %s AND active""", (part_id,)).fetchone()
+def list_parts(conn: Connection, staff: bool) -> list[dict]:
+    """Staff also get archived parts and what each one costs. Nobody else may see those."""
+    rows = conn.execute("""
+        SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty, min_stock,
+               image, active, location, notes, cost_paise
+        FROM parts WHERE active OR %s ORDER BY name, sku""", (staff,)).fetchall()
+    return rows if staff else [_public(row) for row in rows]
+
+
+def _public(part: dict) -> dict:
+    return {k: v for k, v in part.items() if k not in ("location", "notes", "cost_paise")}
+
+
+def get_part(conn: Connection, part_id, staff: bool = True) -> dict | None:
+    part = conn.execute("""
+        SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty, min_stock,
+               image, active, location, notes, cost_paise
+        FROM parts WHERE id = %s AND (active OR %s)""", (part_id, staff)).fetchone()
+    return part if staff or not part else _public(part)
+
+
+def log_change(conn: Connection, part_id, staff_id, field: str, old=None, new=None,
+               reason: str | None = None, note: str = "", order_id=None) -> None:
+    conn.execute("""
+        INSERT INTO part_changes (part_id, staff_id, field, old_value, new_value, reason, note,
+                                  order_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (part_id, staff_id, field, old, new, reason, note, order_id))
 
 
 def like(text: str) -> str:
@@ -65,7 +90,7 @@ def summary(conn: Connection, days: int) -> dict:
         GROUP BY p.id ORDER BY qty DESC, value_paise DESC LIMIT 6""", span).fetchall()
     low = conn.execute("""
         SELECT id::text, name, category, stock_qty FROM parts
-        WHERE active AND stock_qty <= %s ORDER BY stock_qty, name LIMIT 6""", (LOW,)).fetchall()
+        WHERE active AND stock_qty <= min_stock ORDER BY stock_qty, name LIMIT 6""").fetchall()
     languages = conn.execute("""
         SELECT c.language, count(*) AS n FROM orders o JOIN customers c ON c.id = o.customer_id
         WHERE o.status <> 'collecting' AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::date
@@ -88,7 +113,7 @@ def model_use(conn: Connection, days: int) -> dict:
 
 def part_detail(conn: Connection, part_id, customer_id: str | None) -> dict | None:
     """One part. A visitor sees only their own orders for it, and no staff changes."""
-    part = get_part(conn, part_id)
+    part = get_part(conn, part_id, staff=customer_id is None)
     if not part:
         return None
     scope = {"p": part_id, "c": customer_id}
@@ -97,6 +122,8 @@ def part_detail(conn: Connection, part_id, customer_id: str | None) -> dict | No
         "fits": [r["name"] for r in conn.execute(
             "SELECT make || ' ' || model AS name FROM part_fitments WHERE part_id = %s "
             "ORDER BY name", (part_id,))],
+        "vehicles": [r["model"] for r in conn.execute(
+            "SELECT model FROM part_fitments WHERE part_id = %s ORDER BY model", (part_id,))],
         "names": conn.execute("SELECT id, alias, language FROM part_aliases WHERE part_id = %s "
                               "ORDER BY id", (part_id,)).fetchall(),
         "sold_30d": conn.execute("""
@@ -107,58 +134,171 @@ def part_detail(conn: Connection, part_id, customer_id: str | None) -> dict | No
             SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, l.qty, o.created_at
             FROM order_lines l JOIN orders o ON o.id = l.order_id
             JOIN customers c ON c.id = o.customer_id
-            WHERE l.part_id = %(p)s AND o.status IN ('awaiting_approval', 'confirmed', 'rejected')
+            WHERE l.part_id = %(p)s AND o.status IN ('awaiting_approval', 'confirmed', 'rejected',
+                                                     'cancelled')
               AND (%(c)s::uuid IS NULL OR o.customer_id = %(c)s::uuid)
             ORDER BY o.created_at DESC LIMIT 5""", scope).fetchall(),
         "changes": [] if customer_id else conn.execute("""
-            SELECT h.id, h.field, h.old_value, h.new_value, h.created_at, s.name AS actor
-            FROM part_changes h JOIN staff s ON s.id = h.staff_id
-            WHERE h.part_id = %s ORDER BY h.id DESC LIMIT 10""", (part_id,)).fetchall(),
+            SELECT h.id, h.field, h.old_value, h.new_value, h.reason, h.note, h.created_at,
+                   coalesce(s.name, 'Parts Desk') AS actor, h.order_id::text, o.order_no
+            FROM part_changes h LEFT JOIN staff s ON s.id = h.staff_id
+            LEFT JOIN orders o ON o.id = h.order_id
+            WHERE h.part_id = %s ORDER BY h.id DESC LIMIT 30""", (part_id,)).fetchall(),
     }
 
 
-def update_part(conn: Connection, part_id, staff_id, changes: dict) -> dict | None:
-    before = conn.execute("SELECT stock_qty, price_paise FROM parts WHERE id = %s AND active "
-                          "FOR UPDATE", (part_id,)).fetchone()
+def _check_name(conn: Connection, name: str, part_id=None) -> None:
+    if conn.execute("SELECT 1 FROM parts WHERE active AND lower(name) = lower(%s) "
+                    "AND id IS DISTINCT FROM %s", (name, part_id)).fetchone():
+        raise PartError(f"{name} is already in the list.")
+
+
+def update_part(conn: Connection, part_id, staff_id, changes: dict, reason: str = "count",
+                note: str = "") -> dict | None:
+    """Save new values and write each change into the part's history."""
+    before = conn.execute("SELECT * FROM parts WHERE id = %s FOR UPDATE", (part_id,)).fetchone()
     if not before:
         return None
-    for field, value in changes.items():
-        if value != before[field]:
-            conn.execute("INSERT INTO part_changes (part_id, staff_id, field, old_value, "
-                         "new_value) VALUES (%s, %s, %s, %s, %s)",
-                         (part_id, staff_id, field, before[field], value))
-    # A count set by hand is also the level the demo refills to, so a refill never undoes it.
-    conn.execute("""
-        UPDATE parts SET stock_qty = coalesce(%(stock)s, stock_qty),
-               demo_stock_qty = coalesce(%(stock)s, demo_stock_qty),
-               price_paise = coalesce(%(price)s, price_paise), updated_at = now()
-        WHERE id = %(id)s""",
-        {"id": part_id, "stock": changes.get("stock_qty"),
-         "price": changes.get("price_paise")})
+    changes = dict(changes)
+    vehicles = changes.pop("vehicles", None)
+    new = {k: v for k, v in changes.items() if v != before[k]}
+    if "name" in new or new.get("active"):
+        _check_name(conn, new.get("name", before["name"]), part_id)
+    details = [label for field, label in LABELS.items() if field in new]
+    if vehicles is not None and _set_vehicles(conn, part_id, vehicles):
+        details.append("bikes it fits")
+    if details:
+        log_change(conn, part_id, staff_id, "details", note=", ".join(details))
+    for field in ("price_paise", "cost_paise"):
+        if field in new:
+            log_change(conn, part_id, staff_id, field, before[field], new[field])
+    if "stock_qty" in new:
+        log_change(conn, part_id, staff_id, "stock_qty", before["stock_qty"], new["stock_qty"],
+                   reason, note)
+        # A count set by hand is also the level the demo refills to, so a refill never undoes it.
+        new["demo_stock_qty"] = new["stock_qty"]
+    if "active" in new:
+        log_change(conn, part_id, staff_id, "restored" if new["active"] else "archived")
+    if "name" in new:
+        # Customers can order it by the new name straight away.
+        add_name(conn, part_id, new["name"].split(" - ")[0])
+    if new:
+        columns = sql.SQL(", ").join(
+            sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in new)
+        conn.execute(sql.SQL("UPDATE parts SET {}, updated_at = now() WHERE id = %(part_id)s")
+                     .format(columns), {**new, "part_id": part_id})
     return get_part(conn, part_id)
 
 
+def _set_vehicles(conn: Connection, part_id, vehicles: list[str]) -> bool:
+    now = {r["model"] for r in conn.execute(
+        "SELECT model FROM part_fitments WHERE part_id = %s", (part_id,))}
+    if now == set(vehicles):
+        return False
+    conn.execute("DELETE FROM part_fitments WHERE part_id = %s", (part_id,))
+    for model in dict.fromkeys(vehicles):
+        conn.execute("INSERT INTO part_fitments (part_id, make, model) VALUES (%s, %s, %s)",
+                     (part_id, VEHICLES[model][0], model))
+    return True
+
+
+def move_stock(conn: Connection, part_id, staff_id, reason: str, qty: int, note: str
+               ) -> dict | None:
+    """Add or take from the count as it is now, so a sale made meanwhile is never lost."""
+    row = conn.execute("SELECT stock_qty FROM parts WHERE id = %s FOR UPDATE",
+                       (part_id,)).fetchone()
+    if not row:
+        return None
+    after = (qty if reason == "count" else
+             row["stock_qty"] + (qty if reason in ADDS else -qty))
+    if after < 0:
+        raise PartError(f"There are only {row['stock_qty']} in stock.")
+    if after > 99999:
+        raise PartError("That is more than 99,999 in stock. Check the number.")
+    return update_part(conn, part_id, staff_id, {"stock_qty": after}, reason, note)
+
+
+def bulk(conn: Connection, staff_id, ids: list, price_percent: float | None,
+         min_stock: int | None, active: bool | None) -> int:
+    """One change for many parts, all or nothing. New prices are rounded to a whole rupee."""
+    rows = conn.execute("SELECT id, price_paise FROM parts WHERE id = ANY(%s) ORDER BY id "
+                        "FOR UPDATE", (ids,)).fetchall()
+    for row in rows:
+        change = {}
+        if price_percent is not None:
+            rupees = round(row["price_paise"] * (100 + price_percent) / 10_000)
+            change["price_paise"] = min(max(rupees * 100, 100), 100_000_00)
+        if min_stock is not None:
+            change["min_stock"] = min_stock
+        if active is not None:
+            change["active"] = active
+        update_part(conn, row["id"], staff_id, change)
+    return len(rows)
+
+
+def import_parts(conn: Connection, staff_id, rows: list[dict], save: bool) -> list[dict]:
+    """Rows with a number change that part; rows without one are added.
+
+    Nothing is saved if any row has a problem.
+    """
+    known = {p["sku"].lower(): p for p in list_parts(conn, staff=True)}
+    seen_numbers: set[str] = set()
+    seen_names: set[str] = set()
+    result, work = [], []
+    for row in rows:
+        data = {k: v for k, v in row.items() if v is not None}
+        sku = data.pop("sku", "").strip().lower()
+        old = known.get(sku) if sku else None
+        problem = None
+        if sku and not old:
+            problem = f"No part has the number {sku.upper()}. Leave it empty to add a new part."
+        elif sku in seen_numbers or data["name"].lower() in seen_names:
+            problem = "This part is in the file twice."
+        elif any(p["active"] and p["name"].lower() == data["name"].lower() and p is not old
+                 for p in known.values()):
+            problem = "Another part already has this name."
+        if sku:
+            seen_numbers.add(sku)
+        seen_names.add(data["name"].lower())
+        changed = {k: v for k, v in data.items() if old and old[k] != v}
+        kind = ("problem" if problem else "new" if not old else "changed" if changed else "same")
+        result.append({"kind": kind, "name": data["name"], "problem": problem,
+                       "changes": [{"field": k, "old": old[k], "new": v}
+                                   for k, v in changed.items()]})
+        if kind == "changed":
+            work.append((old["id"], changed))
+        elif kind == "new":
+            work.append((None, data))
+    if save and not any(r["kind"] == "problem" for r in result):
+        for part_id, data in work:
+            if part_id:
+                update_part(conn, part_id, staff_id, data, "import")
+            else:
+                add_part(conn, staff_id, vehicles=[], names=[], **data)
+    return result
+
+
 def add_part(conn: Connection, staff_id, name: str, category: str, price_paise: int,
-             stock_qty: int, vehicle: str | None, names: list[str]) -> dict:
-    full = f"{name} - {VEHICLES[vehicle][0]} {vehicle}" if vehicle else name
-    if conn.execute("SELECT 1 FROM parts WHERE active AND lower(name) = lower(%s)",
-                    (full,)).fetchone():
-        raise PartError(f"{full} is already in the list.")
+             stock_qty: int, vehicles: list[str], names: list[str], brand: str = "Shop",
+             unit: str = "piece", min_stock: int = 3, location: str = "", notes: str = "",
+             cost_paise: int | None = None) -> dict:
+    # A part for one bike carries the bike in its name, like the rest of the list.
+    full = f"{name} - {VEHICLES[vehicles[0]][0]} {vehicles[0]}" if len(vehicles) == 1 else name
+    _check_name(conn, full)
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('new part number'))")
     code = CODE[category]
     last = conn.execute(r"SELECT coalesce(max(substring(sku FROM '\d+$')::int), 100) AS n "
                         r"FROM parts WHERE sku ~ %s", (rf"^{code}-\d+$",)).fetchone()["n"]
     part_id = conn.execute("""
-        INSERT INTO parts (sku, name, brand, category, price_paise, stock_qty, demo_stock_qty)
-        VALUES (%s, %s, 'Shop', %s, %s, %s, %s) RETURNING id""",
-        (f"{code}-{last + 1}", full, category, price_paise, stock_qty, stock_qty)).fetchone()["id"]
-    if vehicle:
-        conn.execute("INSERT INTO part_fitments (part_id, make, model) VALUES (%s, %s, %s)",
-                     (part_id, VEHICLES[vehicle][0], vehicle))
-    for alias in [name, *names]:
+        INSERT INTO parts (sku, name, brand, category, unit, price_paise, cost_paise, stock_qty,
+                           demo_stock_qty, min_stock, location, notes)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (f"{code}-{last + 1}", full, brand, category, unit, price_paise, cost_paise, stock_qty,
+         stock_qty, min_stock, location, notes)).fetchone()["id"]
+    _set_vehicles(conn, part_id, vehicles)
+    for alias in [name.split(" - ")[0], *names]:
         add_name(conn, part_id, alias)
-    conn.execute("INSERT INTO part_changes (part_id, staff_id, field, new_value) "
-                 "VALUES (%s, %s, 'added', %s)", (part_id, staff_id, stock_qty))
+    log_change(conn, part_id, staff_id, "added", new=stock_qty)
     return get_part(conn, part_id)
 
 
@@ -176,3 +316,26 @@ def remove_name(conn: Connection, part_id, name_id: int) -> None:
     if left <= 1:
         raise PartError("A part needs at least one name, or customers can't order it.")
     conn.execute("DELETE FROM part_aliases WHERE part_id = %s AND id = %s", (part_id, name_id))
+
+
+def customers(conn: Connection, search: str, page: int, size: int) -> dict:
+    rows = conn.execute("""
+        SELECT c.id::text, c.name, c.language, count(o.id) AS orders,
+               coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed'), 0)::bigint
+                   AS spent_paise,
+               max(o.created_at) AS last_order, count(*) OVER () AS found
+        FROM customers c JOIN orders o ON o.customer_id = c.id AND o.status <> 'collecting'
+        WHERE c.name ILIKE %(q)s GROUP BY c.id ORDER BY last_order DESC, c.id
+        LIMIT %(n)s OFFSET %(skip)s""",
+        {"q": like(search), "n": size, "skip": (page - 1) * size}).fetchall()
+    return {"customers": rows, "total": rows[0]["found"] if rows else 0}
+
+
+def customer_orders(conn: Connection, customer_id) -> list[dict]:
+    return conn.execute("""
+        SELECT o.id::text, o.order_no, o.status, o.total_paise, o.created_at,
+               (SELECT array_agg(coalesce(p.name, l.raw_text) ORDER BY l.position)
+                FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
+                WHERE l.order_id = o.id) AS items
+        FROM orders o WHERE o.customer_id = %s AND o.status <> 'collecting'
+        ORDER BY o.created_at DESC LIMIT 50""", (customer_id,)).fetchall()

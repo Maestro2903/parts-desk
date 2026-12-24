@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Minus, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PartPicker } from "@/components/shop/PartPicker";
+import { PartPhoto } from "@/components/PartPhoto";
 import { Status } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,8 @@ const REASONS = [
   "Customer cancelled",
   "Can't read the order",
 ];
+
+const CANCEL_REASONS = ["Customer cancelled", "Part is damaged or missing", "Approved by mistake"];
 
 const asEdit = (line: ShopLine): LineEdit => ({
   line_id: line.id,
@@ -50,8 +53,10 @@ export function OrderSheet(props: {
   onSave: (lines: LineEdit[]) => void;
   onApprove: () => void;
   onDecline: (reason: string) => void;
+  onCancel: (reason: string) => void;
   onNext: (() => void) | null;
 }) {
+  const [cancelling, setCancelling] = useState(false);
   const { order, busy } = props;
   const open = order.status === "awaiting_approval";
   const edits = order.lines.map(asEdit);
@@ -106,18 +111,24 @@ export function OrderSheet(props: {
                       </p>
                     ) : null}
                     <div className="flex items-center justify-between gap-4">
-                      {open ? (
-                        <PartPicker
-                          parts={props.parts}
-                          name={line.part_name}
-                          disabled={busy}
-                          onPick={(part) => change(index, { part_id: part.id })}
-                        />
-                      ) : (
-                        <p className="py-1.5 text-[0.9375rem] font-medium">
-                          {line.part_name ?? "No part chosen"}
-                        </p>
-                      )}
+                      <div className="flex min-w-0 items-center gap-3">
+                        {(() => {
+                          const part = props.parts.find((item) => item.id === line.part_id);
+                          return part?.image ? <PartPhoto part={part} className="size-10" /> : null;
+                        })()}
+                        {open ? (
+                          <PartPicker
+                            parts={props.parts}
+                            name={line.part_name}
+                            disabled={busy}
+                            onPick={(part) => change(index, { part_id: part.id })}
+                          />
+                        ) : (
+                          <p className="py-1.5 text-[0.9375rem] font-medium">
+                            {line.part_name ?? "No part chosen"}
+                          </p>
+                        )}
+                      </div>
                       <p className="shrink-0 text-[0.9375rem] font-medium tabular-nums">
                         {line.line_total_paise ? rupees(line.line_total_paise) : ""}
                       </p>
@@ -228,7 +239,9 @@ export function OrderSheet(props: {
                 ? (blocker ?? `The customer is told in ${LANGUAGE[order.language]}.`)
                 : order.status === "confirmed"
                   ? `The customer has been told in ${LANGUAGE[order.language]}.`
-                  : `Declined: ${order.notes.join(", ")}. The customer has been told.`)}
+                  : order.status === "cancelled"
+                    ? `Cancelled: ${order.notes.join(", ")}. The parts are back in stock and the customer has been told.`
+                    : `Declined: ${order.notes.join(", ")}. The customer has been told.`)}
           </p>
           {open ? (
             <div className="flex w-full gap-2 sm:w-auto">
@@ -253,11 +266,23 @@ export function OrderSheet(props: {
               </Button>
             </div>
           ) : (
-            props.onNext && (
-              <Button autoFocus onClick={props.onNext} className="h-10 px-5">
-                Next order
-              </Button>
-            )
+            <div className="flex gap-2">
+              {order.status === "confirmed" && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setCancelling(true)}
+                  className="h-10"
+                >
+                  Cancel order
+                </Button>
+              )}
+              {props.onNext && (
+                <Button autoFocus onClick={props.onNext} className="h-10 px-5">
+                  Next order
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </footer>
@@ -279,6 +304,33 @@ export function OrderSheet(props: {
                 onClick={() => {
                   props.setDeclining(false);
                   props.onDecline(reason);
+                }}
+              >
+                {reason}
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={cancelling} onOpenChange={setCancelling}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg">Cancel order {order.order_no}?</DialogTitle>
+            <DialogDescription>
+              Its parts go back in stock and the customer is told. This can't be undone. Choose a
+              reason for your records.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            {CANCEL_REASONS.map((reason) => (
+              <Button
+                key={reason}
+                variant="outline"
+                className="h-11 justify-start"
+                onClick={() => {
+                  setCancelling(false);
+                  props.onCancel(reason);
                 }}
               >
                 {reason}

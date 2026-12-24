@@ -77,6 +77,7 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   flagged: (event) => event.after?.reason ?? "Marked for a look",
   edited: (event) => `Changed the order, now ${rupees(event.after?.total_paise ?? 0)}`,
   approved: () => "Approved",
+  cancelled: (event) => `Cancelled, parts back in stock: ${event.after?.reason ?? "no reason"}`,
   rejected: (event) => `Declined: ${event.after?.reason ?? "no reason"}`,
 };
 

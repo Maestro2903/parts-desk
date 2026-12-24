@@ -11,6 +11,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { PartPhoto } from "@/components/PartPhoto";
 import { rupees, type Part } from "@/lib/api";
 
 /** Every typed word must appear. Looser matching could put the wrong part under Enter. */
@@ -68,9 +69,10 @@ export function PartPicker(props: {
                         setOpen(false);
                         props.onPick(part);
                       }}
-                      className="justify-between gap-4 py-2"
+                      className="gap-3 py-2"
                     >
-                      <span className="min-w-0">
+                      <PartPhoto part={part} className="size-9" />
+                      <span className="min-w-0 flex-1">
                         <span className="block leading-snug font-medium">{part.name}</span>
                         <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
                           {part.stock_qty ? `${part.stock_qty} in stock` : "Out of stock"}

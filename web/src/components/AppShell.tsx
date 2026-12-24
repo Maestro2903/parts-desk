@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Package,
   Search,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -29,7 +30,7 @@ import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ApiError, loadParts, loadQueue, signOut, whoAmI, type Part } from "@/lib/api";
+import { ApiError, loadQueue, loadShopParts, signOut, whoAmI, type Part } from "@/lib/api";
 
 /** "shop": signed-in staff. "own": a visitor with their own orders. "none": no chat yet. */
 type Scope = "own" | "shop" | "none";
@@ -39,7 +40,10 @@ type App = {
   signedIn: boolean;
   failed: string | null;
   retry: () => Promise<void>;
+  /** Parts that can be ordered. */
   parts: Part[] | null;
+  /** The same, plus archived parts for staff. */
+  everyPart: Part[] | null;
   partsFailed: boolean;
   reloadParts: () => void;
   setPart: (part: Part) => void;
@@ -67,13 +71,15 @@ export const toggleSidebar = () => {
   }
 };
 
-const NAV: { heading: string; items: { href: string; label: string; icon: LucideIcon }[] }[] = [
+type NavItem = { href: string; label: string; icon: LucideIcon; staff?: boolean };
+const NAV: { heading: string; items: NavItem[] }[] = [
   {
     heading: "Shop",
     items: [
       { href: "/shop", label: "Orders", icon: Inbox },
       { href: "/shop/overview", label: "Overview", icon: ChartNoAxesColumn },
       { href: "/shop/stock", label: "Stock", icon: Package },
+      { href: "/shop/customers", label: "Customers", icon: Users, staff: true },
     ],
   },
   { heading: "Customer", items: [{ href: "/chat", label: "Chat", icon: MessageCircle }] },
@@ -87,7 +93,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Goes up on sign in and out, so each page starts fresh with what that person may see.
   const [session, setSession] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
-  const [parts, setParts] = useState<Part[] | null>(null);
+  const [everyPart, setEveryPart] = useState<Part[] | null>(null);
+  const parts = useMemo(() => everyPart && everyPart.filter((part) => part.active), [everyPart]);
   const [partsFailed, setPartsFailed] = useState(false);
   const [waiting, setWaiting] = useState(0);
   const [signingIn, setSigningIn] = useState(false);
@@ -119,7 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const reloadParts = useCallback(() => {
     setPartsFailed(false);
-    loadParts().then(setParts, () => setPartsFailed(true));
+    loadShopParts().then(setEveryPart, () => setPartsFailed(true));
   }, []);
 
   // Chatting can create or change the visitor's orders, so look again on the way in and out.
@@ -128,7 +135,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setScope((now) => (now === "none" ? null : now));
     void check();
   }, [check, inShop]);
-  useEffect(reloadParts, [reloadParts]);
+  // What a part shows depends on who is asking, so wait to know, and ask again after signing in.
+  const known = scope !== null || failed !== null;
+  const staff = scope === "shop";
+  useEffect(() => {
+    if (known) reloadParts();
+  }, [known, staff, reloadParts]);
 
   const restart = useCallback(async () => {
     await check();
@@ -162,16 +174,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       failed,
       retry: check,
       parts,
+      everyPart,
       partsFailed,
       reloadParts,
       setPart: (part) =>
-        setParts((now) => now && now.map((old) => (old.id === part.id ? part : old))),
+        setEveryPart((now) => now && now.map((old) => (old.id === part.id ? part : old))),
       waiting,
       setWaiting,
       account,
       openMenu: () => setMenu(true),
     }),
-    [scope, failed, check, parts, partsFailed, reloadParts, waiting, account],
+    [scope, failed, check, parts, everyPart, partsFailed, reloadParts, waiting, account],
   );
 
   return (
@@ -207,33 +220,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {group.heading}
                 </h2>
                 <div className="space-y-0.5">
-                  {group.items.map((item) => (
-                    <Hint key={item.href} label={item.label}>
-                      <Link
-                        href={item.href}
-                        aria-current={path === item.href ? "page" : undefined}
-                        className={cn(
-                          "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                          path === item.href && "bg-card text-foreground shadow-card",
-                        )}
-                      >
-                        <item.icon className="size-4 shrink-0" aria-hidden="true" />
-                        <span className="mini:sr-only">{item.label}</span>
-                        {item.href === "/shop" && waiting > 0 && (
-                          <>
-                            <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
-                              {waiting}
-                              <span className="sr-only"> waiting</span>
-                            </span>
-                            <span
-                              className="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#3b82f6] ring-2 ring-canvas mini:block"
-                              aria-hidden="true"
-                            />
-                          </>
-                        )}
-                      </Link>
-                    </Hint>
-                  ))}
+                  {group.items
+                    .filter((item) => staff || !item.staff)
+                    .map((item) => (
+                      <Hint key={item.href} label={item.label}>
+                        <Link
+                          href={item.href}
+                          aria-current={path === item.href ? "page" : undefined}
+                          className={cn(
+                            "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                            path === item.href && "bg-card text-foreground shadow-card",
+                          )}
+                        >
+                          <item.icon className="size-4 shrink-0" aria-hidden="true" />
+                          <span className="mini:sr-only">{item.label}</span>
+                          {item.href === "/shop" && waiting > 0 && (
+                            <>
+                              <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
+                                {waiting}
+                                <span className="sr-only"> waiting</span>
+                              </span>
+                              <span
+                                className="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#3b82f6] ring-2 ring-canvas mini:block"
+                                aria-hidden="true"
+                              />
+                            </>
+                          )}
+                        </Link>
+                      </Hint>
+                    ))}
                 </div>
               </div>
             ))}
@@ -274,25 +289,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-label="Main"
           className="flex shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
-          {NAV.flatMap((group) => group.items).map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={path === item.href ? "page" : undefined}
-              className={cn(
-                "flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted-foreground outline-none focus-visible:bg-accent",
-                path === item.href && "text-foreground",
-              )}
-            >
-              <item.icon
-                className="size-5"
-                strokeWidth={path === item.href ? 2.25 : 1.75}
-                aria-hidden="true"
-              />
-              {item.label}
-              {item.href === "/shop" && waiting > 0 && ` (${waiting})`}
-            </Link>
-          ))}
+          {NAV.flatMap((group) => group.items)
+            .filter((item) => staff || !item.staff)
+            .map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={path === item.href ? "page" : undefined}
+                className={cn(
+                  "flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted-foreground outline-none focus-visible:bg-accent",
+                  path === item.href && "text-foreground",
+                )}
+              >
+                <item.icon
+                  className="size-5"
+                  strokeWidth={path === item.href ? 2.25 : 1.75}
+                  aria-hidden="true"
+                />
+                {item.label}
+                {item.href === "/shop" && waiting > 0 && ` (${waiting})`}
+              </Link>
+            ))}
         </nav>
       </div>
 

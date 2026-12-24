@@ -37,8 +37,21 @@ approver, one question per order, and no negative stock.
 - `/chat` is the customer's side. The order appears in the chat as a bill and turns yellow once the shop confirms it.
 - `/shop` is where orders are checked, corrected and approved, 20 to a page.
 - `/shop/overview` has sales, best sellers and low stock for 7, 14 or 30 days, compared with the days before.
-- `/shop/stock` lists every part with search, filters, sorting, pages and a spreadsheet download. Opening a part
-  shows its orders, the names customers use for it, and who changed its price or count.
+- `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
+  names customers use for it, and a history of every sale, delivery and change.
+- `/shop/customers` lists who has ordered, how often and how much. Only staff can open it.
+
+What staff can do with stock:
+
+- Add a part, or edit its name, brand, category, price, cost, shelf, bikes and notes. The part number is fixed.
+- Add a photo. It is shrunk in the browser, then checked and saved again by the server, which drops camera details
+  such as location. Photos live in the database, because the server's own disk is wiped on every deploy.
+- Change stock with a reason: delivery, return, damage, loss or a fresh count.
+- Tick several parts to change prices by a percentage, set the low level, or archive them.
+- Download the list, edit it as a spreadsheet and upload it. Every change is shown before anything is saved.
+
+Cancelling a confirmed order puts its parts back in stock and tells the customer. Cost, shelf and notes are never sent to
+visitors.
 
 All of these share one frame (`web/src/components/AppShell.tsx`), so the sidebar stays put between them.
 
