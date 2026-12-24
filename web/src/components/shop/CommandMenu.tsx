@@ -1,4 +1,5 @@
 import {
+  Bell,
   ChartNoAxesColumn,
   Inbox,
   LogOut,
@@ -39,6 +40,7 @@ export function CommandMenu(props: {
     { label: "Overview", icon: ChartNoAxesColumn, href: "/shop/overview" },
     { label: "Stock", icon: Package, href: "/shop/stock" },
     { label: "Customers", icon: Users, href: "/shop/customers" },
+    { label: "Alerts", icon: Bell, href: "/shop/alerts" },
     { label: "WhatsApp", icon: MessageCircle, href: "/shop/whatsapp" },
   ];
   return (

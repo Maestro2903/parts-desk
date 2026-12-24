@@ -18,7 +18,7 @@ The shop, prices, stock and customers are all made up.
 | 3. Voice notes, comparing speech models on Tamil | Done in the web chat. WhatsApp voice notes are tested against a stand-in only |
 | 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
 | 5. WhatsApp number, then photos | Text orders work on 360dialog's test number. Photos work in the web chat. A number for real customers still needs a Meta business account |
-| 6. Logs, alerts, results | Not started |
+| 6. Logs, alerts, results | Alerts work. The results page waits for the test set |
 
 ## How a message becomes an order
 
@@ -44,6 +44,7 @@ Every other address is the staff side:
 - `/login` is the only page that opens without a password.
 - `/shop` is where orders are checked, corrected and approved, 20 to a page.
 - `/shop/overview` has sales, best sellers and low stock for 7, 14 or 30 days, compared with the days before.
+- `/shop/alerts` lists what needs attention and sets up phone alerts.
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
   names customers use for it, and a history of every sale, delivery and change.
 - `/shop/customers` lists who has ordered, how often and how much.
@@ -85,6 +86,20 @@ stops a second order.
   replies. Its events aren't signed, so they arrive at an address holding a secret made from `PROXY_SECRET`.
 - Voice notes and photos are downloaded from Meta and read, and the reply quotes what was understood. The test number
   can't hand over files, so there the customer is asked to type.
+
+## Alerts
+
+The server looks for problems every 5 minutes while customers are writing, and for 2 hours after. Then it stops, so the free
+database can sleep. `/shop/alerts` checks again whenever it is opened. It notices:
+
+- an order waiting longer than 30 minutes (`alert_order_minutes`)
+- a customer message that failed three times, or a WhatsApp reply that wasn't delivered
+- the reader for text, voice notes or photos failing three times in a row
+- use above 80% of a daily limit, or of the WhatsApp test number's 25 replies
+
+Staff can also get these on a phone through [ntfy](https://ntfy.sh). Each problem is pushed once, and again only if it happens
+again, at most hourly. Customer names, numbers and messages are never sent. The Cloudflare Worker in `keepalive/` reports when
+the server itself is down, if its `PUSH_TOPIC` secret is set to the topic shown on the Alerts page.
 
 ## Voice notes and photos
 

@@ -2,6 +2,7 @@
 
 import { cn } from "cn";
 import {
+  Bell,
   ChartNoAxesColumn,
   ExternalLink,
   Inbox,
@@ -30,7 +31,7 @@ import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { loadQueue, loadShopParts, signOut, type Part } from "@/lib/api";
+import { loadAlerts, loadQueue, loadShopParts, signOut, type Part } from "@/lib/api";
 import { CHAT_URL } from "@/lib/site";
 
 type App = {
@@ -43,6 +44,9 @@ type App = {
   setPart: (part: Part) => void;
   waiting: number;
   setWaiting: (count: number) => void;
+  /** Open alerts. */
+  problems: number;
+  setProblems: (count: number) => void;
   leave: () => void;
   openMenu: () => void;
 };
@@ -79,7 +83,10 @@ const NAV: { heading: string; items: NavItem[] }[] = [
   },
   {
     heading: "Setup",
-    items: [{ href: "/shop/whatsapp", label: "WhatsApp", icon: MessageCircle, extra: true }],
+    items: [
+      { href: "/shop/alerts", label: "Alerts", icon: Bell, extra: true },
+      { href: "/shop/whatsapp", label: "WhatsApp", icon: MessageCircle, extra: true },
+    ],
   },
 ];
 
@@ -90,6 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const parts = useMemo(() => everyPart && everyPart.filter((part) => part.active), [everyPart]);
   const [partsFailed, setPartsFailed] = useState(false);
   const [waiting, setWaiting] = useState(0);
+  const [problems, setProblems] = useState(0);
   const [menu, setMenu] = useState(false);
 
   const reloadParts = useCallback(() => {
@@ -101,6 +109,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     reloadParts();
     loadQueue("awaiting_approval", "", 1, 1).then(
       (queue) => setWaiting(queue.counts.awaiting_approval ?? 0),
+      () => {},
+    );
+    loadAlerts().then(
+      (found) => setProblems(found.now.length),
       () => {},
     );
   }, [reloadParts]);
@@ -137,10 +149,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setEveryPart((now) => now && now.map((old) => (old.id === part.id ? part : old))),
       waiting,
       setWaiting,
+      problems,
+      setProblems,
       leave,
       openMenu: () => setMenu(true),
     }),
-    [parts, everyPart, partsFailed, reloadParts, waiting, leave],
+    [parts, everyPart, partsFailed, reloadParts, waiting, problems, leave],
   );
 
   return (
@@ -188,18 +202,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       >
                         <item.icon className="size-4 shrink-0" aria-hidden="true" />
                         <span className="mini:sr-only">{item.label}</span>
-                        {item.href === "/shop" && waiting > 0 && (
-                          <>
-                            <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
-                              {waiting}
-                              <span className="sr-only"> waiting</span>
-                            </span>
-                            <span
-                              className="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#3b82f6] ring-2 ring-canvas mini:block"
-                              aria-hidden="true"
-                            />
-                          </>
-                        )}
+                        <Count
+                          n={
+                            item.href === "/shop"
+                              ? waiting
+                              : item.href === "/shop/alerts"
+                                ? problems
+                                : 0
+                          }
+                          word={item.href === "/shop" ? "waiting" : "to look at"}
+                        />
                       </Link>
                     </Hint>
                   ))}
@@ -288,5 +300,22 @@ function Hint({ label, children }: { label: string; children: React.ReactNode })
         {label}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** A number beside the label, or a dot when the sidebar is narrow. */
+function Count({ n, word }: { n: number; word: string }) {
+  if (!n) return null;
+  return (
+    <>
+      <span className="ml-auto text-[0.8125rem] tabular-nums mini:sr-only">
+        {n}
+        <span className="sr-only"> {word}</span>
+      </span>
+      <span
+        className="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#3b82f6] ring-2 ring-canvas mini:block"
+        aria-hidden="true"
+      />
+    </>
   );
 }

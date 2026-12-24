@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import secrets
+import threading
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from . import media, orders, photos, shop, whatsapp
+from .alerts import PushFailed
 from .config import Settings, get_settings
 from .db import make_pool, migrate
 from .embeddings import fill_missing, make_embedder
@@ -191,8 +193,11 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         app.state.desk = Desk(pool, settings, extract or make_extractor(settings), embed)
         retried = app.state.desk.retry_unfinished()
         app.state.desk.deliver()
+        watch = app.state.desk.watch
+        threading.Thread(target=watch.run, daemon=True).start()
         log.info("ready: migrations=%s parts_added=%s retried=%s", applied, added, retried)
         yield
+        watch.stop.set()
         pool.close()
 
     app = FastAPI(title="Parts Desk", lifespan=lifespan, docs_url=None, redoc_url=None,
@@ -394,6 +399,27 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         if saved:
             later.add_task(d.whatsapp.seen, newest)
             later.add_task(d.answer, saved)
+        return {"ok": True}
+
+    @app.get("/api/staff/alerts")
+    def alerts(d: DeskDep, user: Staff):
+        d.watch.check()
+        return d.watch.state()
+
+    @app.post("/api/staff/alerts/phone")
+    def phone_alerts(d: DeskDep, user: Staff):
+        return {"topic": d.watch.start_pushing()}
+
+    @app.post("/api/staff/alerts/test")
+    def test_alert(d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            topic = d.watch.topic(conn)
+        if not topic:
+            raise HTTPException(409, "Set up phone alerts first.")
+        try:
+            d.watch.push(topic, "Parts Desk alerts are working", "This is a test.", "/shop/alerts")
+        except PushFailed as error:
+            raise HTTPException(503, f"The test wasn't sent: {error}.") from error
         return {"ok": True}
 
     @app.get("/api/staff/whatsapp")

@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from . import media, orders, photos
+from .alerts import Watch
 from .config import Settings
 from .extract import Extractor, Usage, rule_extract
 from .graph import GRAPH, Context
@@ -37,6 +38,7 @@ class Desk:
         self.hear = media.Listener(settings) if settings.elevenlabs_api_key else None
         self.look = media.Looker(settings) if settings.anthropic_api_key else None
         self.sending = threading.Lock()
+        self.watch = Watch(pool, settings, self.whatsapp.sandbox)
 
     # Receiving
 
@@ -60,6 +62,7 @@ class Desk:
     def save(self, customer: dict, external_id: str, text: str, kind: str = "text",
              media_id: str | None = None, file: tuple[str, bytes] | None = None) -> UUID:
         """Save the message, or find the one already saved under this ID."""
+        self.watch.active()
         with self.pool.connection() as conn:
             known = self._find(conn, customer, external_id)
             if not known:

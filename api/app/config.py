@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     # 360dialog's free test number: one phone, 25 replies. Used only while Meta's four are not set.
     whatsapp_sandbox_key: str = ""
 
+    # Alerts
+    staff_url: str = "https://metadesk-app.vercel.app"
+    alert_order_minutes: int = 30
+
     # Fill the demo with made-up past orders. Turn this off for a real shop.
     sample_history: bool = True
 

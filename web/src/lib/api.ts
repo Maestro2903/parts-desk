@@ -328,6 +328,18 @@ export type WhatsAppState = {
 };
 export const loadCustomerMedia = async (seq: number) =>
   (await reach(`/api/staff/media/${seq}`)).blob();
+export type Alert = {
+  id: number;
+  title: string;
+  detail: string;
+  link: string;
+  started_at: string;
+  ended_at: string | null;
+};
+export type Alerts = { now: Alert[]; over: Alert[]; topic: string | null };
+export const loadAlerts = () => shop<Alerts>("alerts");
+export const startPhoneAlerts = () => shop<{ topic: string }>("alerts/phone", "POST");
+export const testAlert = () => shop<{ ok: true }>("alerts/test", "POST");
 export const loadWhatsApp = () => shop<WhatsAppState>("whatsapp");
 export const loadQueue = (status: OrderStatus, search = "", page = 1, size = 20) =>
   shop<Queue>(

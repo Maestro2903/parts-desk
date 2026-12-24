@@ -142,7 +142,10 @@ export function WhatsAppPage() {
               Meta gives each number 1,000 free replies a month and charges after that. Without a
               payment method, replies stop at the limit.
             </li>
-            <li>Voice notes and photos aren't read yet. The customer is asked to type instead.</li>
+            <li>
+              Voice notes and photos of lists are read with a real number. The free test number
+              can't pass them on, so there the customer is asked to type.
+            </li>
           </ul>
         </div>
       </main>

@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, MessageCircle, MoreHorizontal, Moon, PanelLeft, Search } from "lucide-react";
+import { Bell, LogOut, MessageCircle, MoreHorizontal, Moon, PanelLeft, Search } from "lucide-react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import { toggleSidebar, useApp } from "@/components/AppShell";
@@ -15,7 +15,7 @@ import {
 
 /** The slim bar on top of every screen: where you are on the left, what you can do on the right. */
 export function PageBar(props: { title: string; note?: string; children?: React.ReactNode }) {
-  const { leave, openMenu } = useApp();
+  const { leave, openMenu, problems } = useApp();
   const { resolvedTheme, setTheme } = useTheme();
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 lg:px-4">
@@ -56,6 +56,12 @@ export function PageBar(props: { title: string; note?: string; children?: React.
             >
               <Moon aria-hidden="true" />
               Switch to {resolvedTheme === "dark" ? "light" : "dark"}
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/shop/alerts">
+                <Bell aria-hidden="true" />
+                Alerts{problems > 0 && ` (${problems})`}
+              </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link href="/shop/whatsapp">
