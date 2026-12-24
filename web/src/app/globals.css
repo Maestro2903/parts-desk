@@ -1,0 +1,229 @@
+@import "tailwindcss";
+@import "@fontsource-variable/google-sans/wght.css";
+
+@custom-variant dark (&:is(.dark *));
+/* The sidebar shrunk to icons. Set on <html> before the first paint, so it never flickers. */
+@custom-variant mini (html[data-sidebar="mini"] &);
+
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+  --canvas: #f2f4f3;
+  --background: #ffffff;
+  --foreground: #161a18;
+  --card: #ffffff;
+  --card-foreground: #161a18;
+  --popover: #ffffff;
+  --popover-foreground: #161a18;
+  --primary: #1b1f1d;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f4f3;
+  --secondary-foreground: #161a18;
+  --muted: #f2f4f3;
+  --muted-foreground: #5f6864;
+  --accent: #f0f2f1;
+  --accent-foreground: #161a18;
+  --destructive: #b3261e;
+  --border: #e5e8e6;
+  --input: #cfd5d2;
+  --ring: #0b6b50;
+  --brand: #0b6b50;
+  --look: #96510a;
+  --look-soft: #fdf3e2;
+  --thread: #f6f8f7;
+  --doodle: #dfe6e3;
+  --sent: #d6f0e3;
+  --bone: #e6eae8;
+  /* The bill: white while it waits, the yellow copy once confirmed */
+  --paper: #fff0a8;
+  --rule: #d9c25a;
+  --ink: #27306b;
+  --serial: #b3261e;
+  --edge: rgb(18 28 24 / 0.09);
+  --lift-card:
+    0 0 0 1px var(--edge), 0 1px 2px -1px rgb(18 28 24 / 0.08), 0 2px 4px rgb(18 28 24 / 0.04);
+  --lift-control: 0 0 0 1px rgb(18 28 24 / 0.12), 0 1px 2px rgb(18 28 24 / 0.08);
+  --lift-flyout:
+    0 0 0 1px var(--edge), 0 4px 8px rgb(18 28 24 / 0.06), 0 12px 32px rgb(18 28 24 / 0.12);
+}
+
+/* Plain greys with no tint, a step lighter for each layer, as in code editors and dev tools. */
+.dark {
+  color-scheme: dark;
+  --canvas: #0a0a0a;
+  --background: #121212;
+  --foreground: #ededed;
+  --card: #121212;
+  --card-foreground: #ededed;
+  --popover: #1a1a1a;
+  --popover-foreground: #ededed;
+  --primary: #ededed;
+  --primary-foreground: #0a0a0a;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #ededed;
+  --muted: #1c1c1c;
+  --muted-foreground: #a1a1a1;
+  --accent: #212121;
+  --accent-foreground: #ededed;
+  --destructive: #ff8078;
+  --border: #272727;
+  --input: #3d3d3d;
+  --ring: #52a8ff;
+  --brand: #4cc38a;
+  --look: #f2b04d;
+  --look-soft: #291f0f;
+  --thread: #0d0d0d;
+  --doodle: #191919;
+  --sent: #123d2d;
+  --bone: #242424;
+  --paper: #f3df8a;
+  --edge: rgb(255 255 255 / 0.09);
+  --lift-card: 0 0 0 1px var(--edge);
+  --lift-control: 0 0 0 1px rgb(255 255 255 / 0.13);
+  --lift-flyout: 0 0 0 1px rgb(255 255 255 / 0.12), 0 16px 40px rgb(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --font-sans: "Google Sans Variable", system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-thread: var(--thread);
+  --color-sent: var(--sent);
+  --color-paper: var(--paper);
+  --color-rule: var(--rule);
+  --color-ink: var(--ink);
+  --color-serial: var(--serial);
+  --color-canvas: var(--canvas);
+  --color-brand: var(--brand);
+  --color-look: var(--look);
+  --color-look-soft: var(--look-soft);
+  --shadow-card: var(--lift-card);
+  --shadow-control: var(--lift-control);
+  --shadow-flyout: var(--lift-flyout);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-rise: rise 260ms var(--ease-out) both;
+  --animate-skeleton: skeleton 2s -1s infinite linear;
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--input) transparent;
+}
+
+/* Nuts, washers and springs, drawn faintly behind the chat. */
+@utility thread {
+  position: relative;
+  isolation: isolate;
+  background: var(--thread);
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--doodle);
+    mask: url("/thread.svg") 0 0 / 200px;
+  }
+}
+
+/* A bill torn off its pad: the notches run along the bottom edge. */
+@utility bill {
+  filter: drop-shadow(0 0 0.5px rgb(18 28 24 / 0.55)) drop-shadow(0 2px 5px rgb(18 28 24 / 0.1));
+  & > * {
+    mask:
+      radial-gradient(circle at 5px 100%, #0000 2.75px, #000 3.25px) 0 100% / 10px 10px repeat-x,
+      linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 9.5px) no-repeat;
+  }
+}
+
+@utility skeleton {
+  animation: var(--animate-skeleton);
+  background: linear-gradient(
+      120deg,
+      transparent 40%,
+      color-mix(in srgb, var(--card) 55%, transparent),
+      transparent 60%
+    )
+    var(--bone) 0 0 / 200% 100% fixed;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    @apply bg-canvas text-foreground font-sans text-sm antialiased;
+    /* Without this the font swaps in smaller digits beside Tamil letters. */
+    font-feature-settings: "locl" 0;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.012em;
+  }
+  ::selection {
+    background: var(--sent);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes skeleton {
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: rotate(-6deg) scale(1.5);
+  }
+}
+@keyframes wait {
+  50% {
+    opacity: 0.25;
+  }
+}
+.stamp {
+  transform: rotate(-6deg);
+  animation: stamp 220ms var(--ease-out) 120ms both;
+}
+.wait-dot {
+  animation: wait 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

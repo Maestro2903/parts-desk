@@ -1,0 +1,41 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: api } }
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_USER: parts, POSTGRES_PASSWORD: parts, POSTGRES_DB: parts }
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U parts" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/postman" postman-cli@1.104.0
+          echo "$RUNNER_TEMP/postman/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: uv run python -m tests.postman.run
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build ./api
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@11
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm build
