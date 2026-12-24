@@ -17,7 +17,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import orders
-from .extract import Extraction, ExtractionFailed, Extractor, Usage, rule_extract
+from .extract import Extraction, ExtractionFailed, Extractor, Item, Usage, rule_extract
 from .matching import Embedder, Match, match_part, query_words
 from .replies import order_sent, rupees, say
 from .text import choice_number, find_vehicles, normalise, numbers_in, script_language
@@ -140,6 +140,11 @@ def _checked_qty(quantity: int | None, text: str) -> int | None:
     return quantity if quantity and quantity > 0 and quantity in numbers_in(text) else None
 
 
+def _said(state: State, item: Item) -> str:
+    """With one item, the whole message is about it, so nothing the model left out is lost."""
+    return state["message"]["body"] if len(state["extraction"].items) == 1 else item.text
+
+
 def _choices(conn: Connection, found: Match) -> list[dict]:
     """Candidates by name, with the brand added where two parts share one."""
     choices = [c.as_json() for c in found.candidates]
@@ -157,7 +162,7 @@ def match(state: State, runtime: Run) -> State:
     lines = []
     for item in state["extraction"].items[:30]:
         found: Match = match_part(runtime.context.conn, [item.text, item.english], item.vehicle,
-                                  runtime.context.embed)
+                                  runtime.context.embed, _said(state, item))
         lines.append({
             "raw_text": item.text[:200], "vehicle": found.vehicle or item.vehicle,
             "part_id": found.best.part_id if found.sure else None,
@@ -214,7 +219,8 @@ def talk(state: State, runtime: Run) -> State:
     if intent == "price":
         rows = []
         for item in state["extraction"].items[:10]:
-            found = match_part(conn, [item.text, item.english], item.vehicle, runtime.context.embed)
+            found = match_part(conn, [item.text, item.english], item.vehicle,
+                               runtime.context.embed, _said(state, item))
             if found.sure:
                 p = conn.execute("SELECT name, price_paise, unit, stock_qty FROM parts "
                                  "WHERE id = %s", (found.best.part_id,)).fetchone()

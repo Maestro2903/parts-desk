@@ -16,9 +16,9 @@ The shop, prices, stock and customers are all made up.
 | 1. Text orders in a web chat | Working |
 | 2. Staff approval dashboard | Working, behind a sign-in |
 | 3. Voice notes, comparing speech models on Tamil | Done in the web chat. WhatsApp voice notes are tested against a stand-in only |
-| 4. Test set of 150 real messages | Not started, so there are no accuracy figures yet |
+| 4. Test set of 150 real messages | 210 made-up messages, scored below. Real ones are still needed |
 | 5. WhatsApp number, then photos | Text orders work on 360dialog's test number. Photos work in the web chat. A number for real customers still needs a Meta business account |
-| 6. Logs, alerts, results | Alerts work. The results page waits for the test set |
+| 6. Logs, alerts, results | Alerts work. Results below are from made-up messages |
 
 ## How a message becomes an order
 
@@ -119,6 +119,26 @@ read a day (`media_per_day`).
 
 This is a small first test. The orders were a clear computer voice, and the hints include words from those orders, so expect
 worse from a real customer beside a road. Both models that ran are from ElevenLabs.
+
+## Results on made-up messages
+
+No real customer messages have been tested yet. These were written for this project, in English, Tamil and Hindi, in both
+scripts, with unclear requests and parts the shop doesn't sell mixed in. Real messages will be messier, so expect lower.
+
+| Test | Right | Asked when it was clear | Wrong |
+| --- | --- | --- | --- |
+| 150 messages, first run | 133 (89%) | 14 | 3 |
+| The same 150, after fixes based on them | 145 (97%) | 5 | 0 |
+| **60 new messages, before the fixes** | 52 (87%) | 8 | 0 |
+| **60 new messages, after the fixes** | **58 (97%)** | 2 | 0 |
+| 60 Tamil and Hindi messages read aloud over noise, two runs | 39 and 32 (65%, 53%) | 13 and 16 | 8 and 12 |
+
+"Wrong" means a wrong part or quantity in the draft, or an order made or missed by mistake. Staff still check every draft. The
+60 new messages are the fair figure, since no fix was based on them, though the same author wrote both sets. Spoken ones use
+a computer voice at phone quality, which is why voice orders are always marked for staff to check.
+
+Reading a message costs about $0.0002. Run it again with `uv run python ../evals/orders.py` in `api/`, adding `--heldout`,
+`--spoken` or `--rules`.
 
 ## Run it
 

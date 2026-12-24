@@ -1,0 +1,153 @@
+# style	expected	message
+# Expected is SKU:quantity for each line. ? means the shop must not decide that by itself: the part or
+# quantity really is unclear, or the shop doesn't sell it. A word such as price means no order at all.
+en	HRN-12-L:1	activa horn 1
+en	BPF-PULSAR150:2	Need 2 brake pads for pulsar 150
+en	CLC-SPLENDORPLUS:3,AIF-SPLENDORPLUS:1	Splendor clutch cable 3 and air filter 1
+en	BSR-ACTIVA6G:2	rear brake shoe activa 2 pcs
+en	OIL-10W30-V:4	engine oil 10w30 4 bottles
+en	?:2	engine oil 20w40 2 bottles
+en	?:1	send 1 spark plug for shine
+en	PLG-IRD-N:2	iridium spark plug x2
+en	MRL-JUPITER110:1	jupiter left mirror 1
+en	?:2	Jupiter side mirror 2
+en	MRL-ACCESS125:1,MRR-ACCESS125:1	access 125 left mirror 1 and right mirror 1
+en	CSK-CLASSIC350:1	chain sprocket kit classic 350 - 1 set
+en	DRB-ACTIVA6G:5	5 nos activa belt
+en	?:2	pulsar clutch plate 2
+en	AIF-PULSARNS200:1	air filter for NS200, one piece
+en	HRN-12-L:?	horn for activa
+en	SEC-XL100:2	tvs xl seat cover 2
+en	TYR-9012-G:1	tyre 90/90-12 1 no
+en	TUB-17-G:6	17 inch tube 6
+en	BAT-5AH-N:1,HRN-12-L:2	Battery 1, horn 2
+en	BLB-LED-L:2	led headlight bulb 2pcs urgent
+en	?:1	silencer for splendor 1
+en	THC-HFDELUXE:2	hf deluxe accelerator cable 2
+en	CLP-SHINE125:1,CLC-SHINE125:2,AIF-SHINE125:3	Shine 125: clutch plate 1, clutch cable 2, air filter 3
+en	BPF-CLASSIC350:2	bullet disc pad 2
+en	?:2	yamaha r15 brake pad 2
+en	price	what is the price of activa air filter?
+en	price	do you have jupiter belt in stock
+en	status	is my order ready?
+en	greeting	hi good morning
+tl	BPF-PULSAR150:2	anna pulsar 150 ku brake pad rendu venum
+tl	HRN-12-L:1	activa horn onnu anuppunga
+tl	CLC-SPLENDORPLUS:3	splendor clutch wire moonu venum
+tl	BSR-ACTIVA6G:2,AIF-ACTIVA6G:1	activa pin brake shoe 2, air filter 1 kudunga
+tl	BSF-SPLENDORPLUS:1	splender mun brake shoe oru set
+tl	MRL-JUPITER110:1	jupiter idathu mirror onnu
+tl	MRR-SHINE125:2	shine valathu kannadi rendu
+tl	?:2	activa brake shoe rendu venum
+tl	OIL-10W30-V:5	engine oil 10w30 anju bottle venum
+tl	DRB-ACCESS125:1	access ku belt onnu venum anna
+tl	CSK-HFDELUXE:2	hf deluxe chain set rendu
+tl	?:1	bullet ku spark plug onnu
+tl	THC-XL100:4	xl100 accelerator wire naalu anuppunga
+tl	CLP-CLASSIC350:1,CLC-CLASSIC350:1	classic 350 clutch plate onnu clutch cable onnu
+tl	IND-JUPITER110:2	jupiter indicator 2 venum
+tl	SEC-ACTIVA6G:1	activa seat cover oru piece
+tl	CLT-500-V:3	coolant moonu bottle kodunga
+tl	BFL-250-V:2	brake oil rendu bottle venum
+tl	CHL-150-K:1	chain spray onnu
+tl	?:1	pulsar ku air filter onnu venum
+tl	CDK-SPLENDORPLUS:2	splendor carburetor kit rendu
+tl	TYR-10017-R:2	100/90-17 tyre rendu venum
+tl	?:1	activa ku speedometer cable onnu venum
+tl	BAT-5AH-N:?	anna battery venum
+tl	HRN-12-L:12	horn oru dozen venum
+tl	IND-PULSARNS200:4,BPF-PULSARNS200:1	ns200 indicator naalu, brake pad oru set
+tl	price	activa air filter evlo anna
+tl	price	pulsar 150 clutch plate rate enna
+tl	status	anna en order eppo ready aagum
+tl	greeting	vanakkam anna
+ta	HRN-12-L:1	ஆக்டிவா ஹாரன் ஒன்று வேணும்
+ta	BSR-ACTIVA6G:2,HRN-12-L:1	ஆக்டிவா பின் பிரேக் ஷூ ரெண்டு, ஹாரன் ஒன்று
+ta	BPF-PULSAR150:2	பல்சர் 150 பிரேக் பேட் ரெண்டு அனுப்புங்க
+ta	CLC-SPLENDORPLUS:3	ஸ்பிளெண்டர் கிளட்ச் கேபிள் மூணு வேண்டும்
+ta	AIF-ACTIVA6G:2	ஆக்டிவாவுக்கு ஏர் ஃபில்டர் 2
+ta	MRL-JUPITER110:1	ஜூபிடர் இடது கண்ணாடி ஒன்று
+ta	?:2	ஜூபிடர் கண்ணாடி ரெண்டு
+ta	DRB-JUPITER110:1	ஜூபிடருக்கு டிரைவ் பெல்ட் ஒன்று கொடுங்க
+ta	CLP-SHINE125:1	ஷைன் கிளட்ச் பிளேட் ஒண்ணு
+ta	OIL-10W30-V:3	என்ஜின் ஆயில் 10W30 மூணு பாட்டில்
+ta	?:2	இன்ஜின் ஆயில் ரெண்டு பாட்டில் வேணும்
+ta	CSK-CLASSIC350:1	புல்லட் செயின் செட் ஒன்று
+ta	BAT-5AH-N:1	பேட்டரி ஒன்று வேணும் அண்ணா
+ta	SEC-ACCESS125:2	அக்சஸ் சீட் கவர் இரண்டு
+ta	IND-SPLENDORPLUS:4	ஸ்ப்ளெண்டர் இண்டிகேட்டர் நாலு
+ta	THC-ACTIVA6G:1	ஆக்டிவா ஆக்ஸிலரேட்டர் கேபிள் ஒன்று
+ta	BSF-HFDELUXE:2	எச்எஃப் டீலக்ஸ் முன் பிரேக் ஷூ ரெண்டு
+ta	?:1	பல்சர் ஏர் ஃபில்டர் ஒன்று
+ta	TYR-9012-G:2	90/90-12 டயர் ரெண்டு
+ta	CLT-500-V:1,BFL-250-V:1	கூலன்ட் ஒன்று, பிரேக் ஆயில் ஒன்று
+ta	GRP-STD-R:2	ஹேண்டில் கிரிப் ரெண்டு
+ta	?:1	ஆக்டிவா சைலன்சர் ஒன்று வேணும்
+ta	HRN-12-L:?	ஹாரன் வேணும்
+ta	CDK-XL100:1	எக்ஸ்எல் கார்புரேட்டர் கிட் ஒன்று
+ta	BLB-LED-L:5	LED ஹெட்லைட் பல்பு அஞ்சு
+ta	MRR-ACCESS125:1,MRL-ACCESS125:1	அக்சஸ் வலது கண்ணாடி ஒன்று இடது கண்ணாடி ஒன்று
+ta	price	ஆக்டிவா ஏர் ஃபில்டர் விலை எவ்வளவு?
+ta	price	பல்சர் 150 பிரேக் பேட் இருக்கா
+ta	status	என் ஆர்டர் எப்போ ரெடி ஆகும்
+ta	greeting	வணக்கம்
+hl	BPF-PULSAR150:2	bhai pulsar 150 ka brake pad do piece chahiye
+hl	HRN-12-L:1	activa ka horn ek bhejo
+hl	CLP-SPLENDORPLUS:1,AIF-SPLENDORPLUS:2	splendor ka clutch plate 1 aur air filter 2 chahiye
+hl	BSR-ACTIVA6G:3	activa peeche ka brake shoe teen dena
+hl	BSF-SPLENDORPLUS:2	splendor aage ka brake shoe 2
+hl	MRL-SHINE125:1	shine left sheesha ek
+hl	?:2	activa ka sheesha do chahiye
+hl	OIL-10W30-V:4	engine oil 10w30 chaar bottle
+hl	?:1	engine oil ek bottle bhej do
+hl	DRB-ACTIVA6G:5	activa belt paanch piece
+hl	CSK-PULSARNS200:1	ns200 chain set ek chahiye
+hl	CLC-HFDELUXE:3	hf deluxe clutch wire teen
+hl	THC-SHINE125:2	shine accelerator cable do bhejo
+hl	?:2	pulsar ka clutch cable do chahiye
+hl	TUB-17-G:4	17 inch tube chaar
+hl	TYR-9010-G:1	90/100-10 tyre ek
+hl	BLB-H4-L:2	h4 halogen bulb do
+hl	?:3	headlight bulb teen chahiye
+hl	BAT-5AH-N:1,CLT-500-V:2	battery ek aur coolant do
+hl	SEC-CLASSIC350:1	bullet seat cover ek dena bhai
+hl	CDK-PULSAR150:1	pulsar 150 carburetor kit ek
+hl	IND-ACCESS125:2	access indicator do piece
+hl	?:1	activa ka self motor ek chahiye
+hl	HRN-12-L:12	horn ek dozen bhejo
+hl	CLC-CLASSIC350:?	classic 350 clutch cable chahiye
+hl	BPF-SHINE125:2,BSR-SHINE125:2	shine disc pad 2 aur peeche ka brake shoe 2
+hl	price	activa air filter kitne ka hai
+hl	price	splendor chain set ka rate kya hai
+hl	status	bhai mera order kab milega
+hl	greeting	namaste bhai
+hi	CLP-SPLENDORPLUS:1,AIF-SPLENDORPLUS:2	स्प्लेंडर का क्लच प्लेट 1 और एयर फिल्टर 2 चाहिए
+hi	HRN-12-L:1	एक्टिवा का हॉर्न एक भेजो
+hi	BPF-PULSAR150:2	पल्सर 150 का ब्रेक पैड दो
+hi	BSR-ACTIVA6G:3	एक्टिवा पीछे का ब्रेक शू तीन
+hi	BSF-SPLENDORPLUS:2	स्प्लेंडर आगे का ब्रेक शू 2 चाहिए
+hi	MRL-ACTIVA6G:1	एक्टिवा बायां शीशा एक
+hi	MRR-JUPITER110:2	जुपिटर दायां शीशा दो
+hi	?:2	शाइन का शीशा दो चाहिए
+hi	OIL-10W30-V:4	इंजन ऑयल 10W30 चार बोतल
+hi	DRB-ACCESS125:1	एक्सेस ड्राइव बेल्ट एक
+hi	CSK-SPLENDORPLUS:2	स्प्लेंडर चेन सेट दो
+hi	CLC-HFDELUXE:5	एचएफ डीलक्स क्लच वायर पांच
+hi	THC-ACTIVA6G:2	एक्टिवा एक्सीलेटर केबल दो
+hi	?:1	स्पार्क प्लग एक चाहिए
+hi	PLG-STD-N:4	स्पार्क प्लग स्टैंडर्ड चार
+hi	BAT-5AH-N:1	भाई बैटरी एक चाहिए
+hi	SEC-XL100:1	एक्सएल सीट कवर एक
+hi	CDK-SHINE125:1	शाइन कार्बोरेटर किट एक
+hi	IND-PULSARNS200:2	पल्सर 200 इंडिकेटर दो
+hi	?:1	पल्सर का एयर फिल्टर एक
+hi	GRP-STD-R:3	हैंडल ग्रिप तीन
+hi	CHL-150-K:2,BFL-250-V:1	चेन स्प्रे दो और ब्रेक ऑयल एक
+hi	?:2	एक्टिवा का साइलेंसर दो
+hi	TUB-10-G:2	10 इंच ट्यूब दो
+hi	HRN-12-L:?	हॉर्न चाहिए
+hi	AIF-CLASSIC350:1	बुलेट एयर फिल्टर एक दीजिए
+hi	price	एक्टिवा एयर फिल्टर कितने का है
+hi	price	स्प्लेंडर क्लच प्लेट का दाम क्या है
+hi	status	मेरा ऑर्डर कब मिलेगा
+hi	greeting	नमस्ते

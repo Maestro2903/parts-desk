@@ -115,11 +115,21 @@ def query_words(text: str) -> list[str]:
     return keep
 
 
+def _own_sides(query: list[str], said: str) -> list[str]:
+    """Take front, rear, left and right only from the customer. A model can drop or swap them."""
+    words = set(_words(said))
+    for sides in ({"front", "rear"}, {"left", "right"}):
+        theirs = sides & words
+        query = [w for w in query if w not in sides] + (list(theirs) if len(theirs) == 1 else [])
+    return query
+
+
 def match_part(conn: Connection, texts: list[str], vehicle_text: str | None,
-               embed: Embedder | None = None) -> Match:
-    """`texts` are alternative wordings of one item, such as the original and its English name."""
+               embed: Embedder | None = None, said: str | None = None) -> Match:
+    """`texts` are alternative wordings of one item, such as the original and its English name.
+    `said` is what the customer wrote about it, when some of `texts` came from a model."""
     texts = [t for t in texts if t and t.strip()]
-    named_vehicles = find_vehicles(" ".join([*texts, vehicle_text or ""]))[0]
+    named_vehicles = find_vehicles(" ".join([*texts, vehicle_text or "", said or ""]))[0]
     if len(named_vehicles) > 1:
         vehicle = None
     else:
@@ -137,6 +147,8 @@ def match_part(conn: Connection, texts: list[str], vehicle_text: str | None,
 
     fitting = [p for p in parts if not p.models or not vehicle or vehicle in p.models]
     queries = [q for q in (query_words(t) for t in texts) if q]
+    if said:
+        queries = [q for q in (_own_sides(q, said) for q in queries) if q]
     # "2 set brake pad" is not a different part, but "chain set" is, so try it both ways.
     queries += [short for q in queries
                 if (short := [w for w in q if w not in SET_WORDS]) and short != q]

@@ -119,13 +119,13 @@ def main(clips: Path, orders: Path, count: int = 24) -> None:
         texts = [t for t, _ in heard]
         cut = len(paths) - len(ORDERS)
         letters = words = letter_errors = word_errors = 0
-        for path, text in zip(paths[:cut], texts):
+        for path, text in zip(paths[:cut], texts[:cut], strict=True):
             want, got = plain(said[path.name]), plain(text)
             letters, words = letters + len(want), words + len(want.split())
             letter_errors += distance(want, got)
             word_errors += distance(want.split(), got.split())
         right = total = whole = 0
-        for (_, groups), text in zip(ORDERS, texts[cut:]):
+        for (_, groups), text in zip(ORDERS, texts[cut:], strict=True):
             hits = [any(plain(w) in plain(text) for w in g.split("|")) for g in groups]
             right, total, whole = right + sum(hits), total + len(hits), whole + all(hits)
         took = sorted(s for _, s in heard)[len(heard) // 2]

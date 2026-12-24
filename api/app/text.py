@@ -39,7 +39,7 @@ VEHICLES: dict[str, tuple[str, list[str]]] = {
     "Shine 125": ("Honda", ["shine 125", "cb shine", "shine", "ஷைன்", "शाइन"]),
     "Splendor Plus": ("Hero", ["splendor plus", "splendor", "splender", "ஸ்ப்ளெண்டர்",
                                "ஸ்பிளெண்டர்", "स्प्लेंडर"]),
-    "HF Deluxe": ("Hero", ["hf deluxe", "hf delux", "எச்எஃப் டீலக்ஸ்", "एचएफ डीलक्स"]),
+    "HF Deluxe": ("Hero", ["hf deluxe", "hf delux", "hero deluxe", "எச்எஃப் டீலக்ஸ்", "एचएफ डीलक्स"]),
     "Pulsar 150": ("Bajaj", ["pulsar 150", "pulser 150", "பல்சர் 150", "पल्सर 150"]),
     "Pulsar NS200": ("Bajaj", ["pulsar ns200", "pulsar ns 200", "ns200", "ns 200", "pulsar 200",
                                "பல்சர் 200", "पल्सर 200"]),
@@ -97,9 +97,11 @@ def resolve_vehicle(text: str | None) -> str | None:
         return found[0]
     if found or normalise(text) in _VAGUE:
         return None
-    scored = sorted(((fuzz.ratio(normalise(text), a), m) for a, m in _VEHICLE_ALIASES),
-                    reverse=True)
-    return scored[0][1] if scored[0][0] >= 85 else None
+    # Letters may be misspelt, but Pulsar 220 is another bike, not a misspelt Pulsar 200.
+    numbers = re.findall(r"\d+", normalise(text))
+    scored = sorted(((fuzz.ratio(normalise(text), a), m) for a, m in _VEHICLE_ALIASES
+                     if re.findall(r"\d+", a) == numbers), reverse=True)
+    return scored[0][1] if scored and scored[0][0] >= 85 else None
 
 
 def numbers_in(text: str) -> list[int]:
