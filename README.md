@@ -61,7 +61,9 @@ signing in with it again brings back earlier orders. On your own computer the co
 account to try it.
 
 <p align="center">
-  <img src="docs/images/sign-in.webp" width="640" alt="The web chat asking for the 6-digit code it sent">
+  <img src="docs/images/sign-in-number.webp" width="300" alt="The web chat asking for a name and phone number">
+  &nbsp;&nbsp;
+  <img src="docs/images/sign-in-code.webp" width="300" alt="The next step, asking for the 6-digit code">
 </p>
 
 ### Staff check each order in one place
