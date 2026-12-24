@@ -26,6 +26,28 @@ export type SlipLine = {
   line_total_paise: number | null;
 };
 
+/** Where a parcel goes. */
+export type SendTo = {
+  name: string;
+  phone: string;
+  address: string;
+  place: string;
+  pincode: string;
+  state: string;
+};
+export type SendBy = "post" | "courier" | "transport" | "own";
+/** What the customer sees of a parcel. */
+export type SentParcel = {
+  method: SendBy;
+  carrier: string;
+  tracking_no: string;
+  track_link: string | null;
+  sent_at: string;
+  delivered_at: string | null;
+};
+/** Null when they collect it. It can change until the parts leave. */
+export type AskAddress = { now: SendTo | null; usual: SendTo | null; open: boolean };
+
 export type Slip = {
   order_no: number;
   status: "collecting" | "awaiting_approval" | "confirmed" | "rejected" | "cancelled";
@@ -41,6 +63,8 @@ export type Slip = {
   ready: boolean;
   discount_paise: number;
   delivery_paise: number;
+  address: AskAddress | null;
+  parcel: SentParcel | null;
 };
 
 export type PayState = "unpaid" | "part" | "paid" | "refund_due" | "refunding" | "refunded";
@@ -122,6 +146,8 @@ export type PayPage = {
   upi_qr: string | null;
   says_paid: boolean;
   ready: boolean;
+  address: AskAddress | null;
+  parcel: SentParcel | null;
   paid: { method: PayMethod; at: string } | null;
   bill: BillData | null;
   credit: BillData | null;
@@ -139,6 +165,10 @@ export type Profile = {
   prefix: string;
   footer: string;
   upi_id: string;
+  place: string;
+  pincode: string;
+  hsn_digits: 4 | 6;
+  eway_limit_paise: number;
   logo: string | null;
 };
 export type BillSetup = {
@@ -228,6 +258,9 @@ export type QueueOrder = {
   news: News | null;
   payable: boolean;
   delivery: boolean;
+  /** Sent, and not known to have arrived. */
+  on_way: boolean;
+  delivered: boolean;
   /** Set while an order waits for approval and stock matters. */
   stock: "short" | "asked" | "waiting" | "back" | null;
   ready: boolean;
@@ -243,7 +276,7 @@ export type Queue = {
   orders: QueueOrder[];
   total: number;
   counts: Partial<Record<OrderStatus, number>>;
-  left: { to_give: number; unpaid: number; look: number; back: number };
+  left: { to_give: number; on_way: number; unpaid: number; look: number; back: number };
   /** Orders in any tab whose customer answered staff, until someone opens them. */
   replied: { id: string; customer_name: string; news: News }[];
 };
@@ -313,6 +346,27 @@ export type ShopOrder = {
   handed_over_at: string | null;
   news: News | null;
   bill_to: BillTo;
+  /** It goes to them, instead of them coming for it. */
+  to_send: boolean;
+  send_to: SendTo | null;
+  /** Where their last order went. */
+  usual_send_to: SendTo | null;
+  shipment:
+    | (Omit<SentParcel, "sent_at"> & {
+        tracking_url: string;
+        vehicle_no: string;
+        transporter_id: string;
+        distance_km: number | null;
+        eway_no: string;
+        eway_until: string | null;
+        eway_by_carrier: boolean;
+        sent_at: string | null;
+        returned_at: string | null;
+      })
+    | null;
+  /** `over` is worth more than the limit, `needed` leaves out the post. */
+  eway: { limit_paise: number; inside: boolean; over: boolean; needed: boolean } | null;
+  warnings: string[];
 };
 
 export type ShopMessage = ChatMessage & { about_this_order: boolean; problem: string | null };
@@ -337,11 +391,20 @@ export type OrderEvent = {
     | "says_paid"
     | "ready"
     | "handed_over"
+    | "address"
+    | "sent"
+    | "delivered"
+    | "came_back"
     | "refund_sent"
     | "refunded";
   actor: string;
   created_at: string;
-  after: { reason?: string; total_paise?: number } | null;
+  after: {
+    reason?: string;
+    total_paise?: number;
+    carrier?: string;
+    tracking_no?: string;
+  } | null;
 };
 /** A quantity of 0 drops the line. */
 export type OfferLine = { line_id: string; part_id: string; qty: number };
@@ -609,7 +672,7 @@ export const startPhoneAlerts = () => shop<{ topic: string }>("alerts/phone", "P
 export const testAlert = () => shop<{ ok: true }>("alerts/test", "POST");
 export const loadWhatsApp = () => shop<WhatsAppState>("whatsapp");
 /** Which confirmed orders to list. */
-export type Only = "all" | "to_give" | "unpaid" | "look" | "back";
+export type Only = "all" | "to_give" | "on_way" | "unpaid" | "look" | "back";
 export const loadQueue = (
   status: OrderStatus,
   search = "",
@@ -681,6 +744,8 @@ export const loadPayPage = (token: string) => bill<PayPage>(token);
 export const startPayment = (token: string) => bill<{ url: string }>(token, "/pay", "POST");
 export const checkPayment = (token: string) => bill<PayPage>(token, "/check", "POST");
 export const sayPaid = (token: string) => bill<PayPage>(token, "/said-paid", "POST");
+export const saveOwnAddress = (token: string, to: SendTo) =>
+  call<PayPage>(`/api/bill/${token}/send-to`, { method: "PUT", body: JSON.stringify(to) });
 export const logoUrl = (version: string) => `/api/logo/${version}`;
 
 export const loadBillSetup = () => shop<BillSetup>("billing");
@@ -709,12 +774,56 @@ export const markPaid = (order: ShopOrder, method: PayMethod, note: string, amou
 export const sendPayLink = orderStep("remind");
 export const readyToCollect = orderStep("ready");
 export const handOver = orderStep("hand-over");
+export type ParcelForm = {
+  method: SendBy;
+  carrier: string;
+  tracking_no: string;
+  tracking_url: string;
+  vehicle_no: string;
+  transporter_id: string;
+  distance_km: number | null;
+  eway_no: string;
+  eway_by_carrier: boolean;
+};
+export const saveSendTo = (order: ShopOrder, to: SendTo) =>
+  shop<ShopOrder>(`orders/${order.id}/send-to`, "PUT", to);
+export const askAddress = orderStep("ask-address");
+/** With `send`, the parts leave the shop now and the customer is told. */
+export const saveParcel = (order: ShopOrder, parcel: ParcelForm, send: boolean) =>
+  shop<ShopOrder>(`orders/${order.id}/shipment`, "PUT", { ...parcel, send });
+export const parcelArrived = orderStep("delivered");
+export const parcelCameBack = orderStep("came-back");
+export const labelFile = (orderId: string) => `/api/staff/orders/${orderId}/label`;
+export const ewayFile = (order: ShopOrder) =>
+  shop<{ name: string; file: unknown }>(`orders/${order.id}/eway-file`, "POST");
+export type HsnCode = { code: string; text: string };
+export type HsnCheck = {
+  parts: {
+    id: string;
+    name: string;
+    sku: string;
+    hsn: string;
+    own: boolean;
+    problem: string | null;
+    wrong: boolean;
+    suggestion: HsnCode | null;
+  }[];
+  digits: 4 | 6;
+  usual: HsnCode;
+  tax_mode: TaxMode;
+};
+export const findHsn = (q: string) =>
+  shop<{ codes: HsnCode[] }>(`hsn?${new URLSearchParams({ q })}`).then((found) => found.codes);
+export const checkHsn = () => shop<HsnCheck>("hsn/check");
+export const setHsnFor = (ids: string[], hsn: string) =>
+  shop<{ changed: number }>("hsn", "POST", { ids, hsn });
 export const makeBill = orderStep("bill");
 export const keepOrder = orderStep("keep");
 export const giveBack = (order: ShopOrder, paymentId: string) =>
   shop<ShopOrder>(`orders/${order.id}/refund`, "POST", { payment_id: paymentId });
 export const saveBillTo = (order: ShopOrder, to: BillTo) =>
   shop<ShopOrder>(`orders/${order.id}/bill-to`, "PUT", to);
+export const hsnListFile = (month: string) => `/api/staff/bills/${month}/hsn.csv`;
 export const billListFile = (month: string) => `/api/staff/bills/${month}.csv`;
 export const billFile = (orderId: string, kind: "bill" | "credit") =>
   `/api/staff/orders/${orderId}/${kind}.pdf`;

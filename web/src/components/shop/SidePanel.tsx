@@ -109,6 +109,11 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   paid: (event) => `Paid ${rupees(event.after?.total_paise ?? 0)} ${event.after?.reason ?? ""}`,
   ready: () => "Told the customer the parts are ready",
   handed_over: () => "Handed over the parts",
+  address: () => "Saved the delivery address",
+  sent: (event) =>
+    `Sent with ${event.after?.carrier ?? "a carrier"}${event.after?.tracking_no ? `, ${event.after.tracking_no}` : ""}`,
+  delivered: () => "Marked it as delivered",
+  came_back: () => "The parcel came back",
   refund_sent: (event) => `Sent back ${rupees(event.after?.total_paise ?? 0)}`,
   refunded: (event) =>
     event.after?.reason

@@ -4,6 +4,7 @@ import re
 
 from psycopg import Connection, sql
 
+from . import hsn as hsn_list
 from .orders import DUE, LOOK, PHONE, UNPAID
 from .text import VEHICLES, script_language
 
@@ -175,6 +176,7 @@ def update_part(conn: Connection, part_id, staff_id, changes: dict, reason: str 
     changes = dict(changes)
     vehicles = changes.pop("vehicles", None)
     new = {k: v for k, v in changes.items() if v != before[k]}
+    _check_hsn(new.get("hsn"))
     if "name" in new or new.get("active"):
         _check_name(conn, new.get("name", before["name"]), part_id)
     details = [label for field, label in LABELS.items() if field in new]
@@ -201,6 +203,11 @@ def update_part(conn: Connection, part_id, staff_id, changes: dict, reason: str 
         conn.execute(sql.SQL("UPDATE parts SET {}, updated_at = now() WHERE id = %(part_id)s")
                      .format(columns), {**new, "part_id": part_id})
     return get_part(conn, part_id)
+
+
+def _check_hsn(code: str | None) -> None:
+    if code and code not in hsn_list.codes():
+        raise PartError(f"{code} isn't on the GST list of HSN codes. Search for the right one.")
 
 
 def _set_vehicles(conn: Connection, part_id, vehicles: list[str]) -> bool:
@@ -299,6 +306,7 @@ def add_part(conn: Connection, staff_id, name: str, category: str, price_paise: 
     # A part for one bike carries the bike in its name, like the rest of the list.
     full = f"{name} - {VEHICLES[vehicles[0]][0]} {vehicles[0]}" if len(vehicles) == 1 else name
     _check_name(conn, full)
+    _check_hsn(hsn)
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('new part number'))")
     code = CODE[category]
     last = conn.execute(r"SELECT coalesce(max(substring(sku FROM '\d+$')::int), 100) AS n "

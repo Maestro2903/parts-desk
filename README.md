@@ -20,6 +20,7 @@ The shop, prices, stock and customers are all made up.
 | 5. WhatsApp number, then photos | Text orders work on 360dialog's test number. Photos work in the web chat. A number for real customers still needs a Meta business account |
 | 6. Logs, alerts, results | Alerts work. Results below are from made-up messages |
 | 7. Payments and bills | Working with cash and UPI. Razorpay is tested against a stand-in only and needs keys |
+| 8. HSN codes, e-way bills and parcels | Working. The e-way bill file hasn't been uploaded to the real government site yet |
 
 ## How a message becomes an order
 
@@ -49,8 +50,10 @@ Every other address is the staff side:
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
   names customers use for it, and a history of every sale, delivery and change.
 - `/shop/payments` lists what is still to collect, what was paid and what must go back.
-- `/shop/bills` keeps every bill and credit note, to search, open or save as a PDF, with a monthly spreadsheet.
+- `/shop/bills` keeps every bill and credit note, to search, open or save as a PDF, with a monthly spreadsheet and
+  HSN summary.
 - `/shop/billing` has the logo and details on the bills, GST, the UPI ID and the Razorpay setup, with a live preview.
+- `/shop/hsn` checks every part's HSN code against the official list, and fixes many parts at once.
 - `/shop/team` is where the owner gives each person a login ID, a password and a role, or turns them off.
 - `/shop/account` is where people change their own password.
 - `/shop/customers` lists who has ordered, how often and how much.
@@ -77,10 +80,10 @@ works as the owner's password, so a forgotten one can't lock the shop out. Roles
 | --- | --- | --- | --- | --- |
 | Take, change and approve orders, write to customers | yes | yes | yes | |
 | Take payments, make and open the list of bills | yes | yes | yes | |
-| Pack and hand over | yes | yes | yes | yes |
+| Pack, hand over and send parcels | yes | yes | yes | yes |
 | Count stock | yes | yes | | yes |
 | Discounts, cancelling and refunds | yes | yes | | |
-| Add parts, change prices, see costs | yes | yes | | |
+| Add parts, change prices and HSN codes, see costs | yes | yes | | |
 | Overview, WhatsApp and the monthly spreadsheet | yes | yes | | |
 | Team and Bill setup | yes | | | |
 
@@ -116,6 +119,7 @@ database can sleep. `/shop/alerts` checks again whenever it is opened. It notice
 - an order waiting longer than 30 minutes (`alert_order_minutes`)
 - a customer message that failed three times, or a WhatsApp reply that wasn't delivered
 - the reader for text, voice notes or photos failing three times in a row
+- a parcel sent over 7 days ago that nobody marked as delivered, or an e-way bill about to run out on the road
 - use above 80% of a daily limit, or of the WhatsApp test number's 25 replies
 
 Staff can also get these on a phone through [ntfy](https://ntfy.sh). Each problem is pushed once, and again only if it happens
@@ -207,13 +211,52 @@ Discount and delivery:
 - Staff can add either before approving. The server works out the total, and refuses a discount that leaves less than ₹1.
 - A discount is shared across the parts on a GST bill, which lowers the tax too. Delivery is its own line, taxed at the rate
   of the costliest part. Check that rule with an accountant.
-- With a delivery charge, "Ready to collect" becomes "Out for delivery".
+- An order with a delivery charge asks for an address, as described under Sending an order.
 
 After approval:
 
 - "Ready to collect" tells the customer to come, with the shop's address. "Hand over" records that they took the parts.
 - The Confirmed tab can show only orders still to hand over, or not paid. The Customers page shows what each one owes.
 - The Payments page downloads a month's bills and credit notes as a spreadsheet, with a line for each GST rate.
+
+## Sending an order
+
+An approved order can go by India Post, courier, bus or lorry, or the shop's own vehicle.
+
+1. Staff type the address, or press "Ask the customer", which sends a link where the customer fills it in. The PIN code must
+   fit the state. The address is kept for the next order.
+2. Online payment waits for the address, because the state decides between CGST with SGST and IGST on the bill.
+3. "Mark as sent" makes the bill and tells the customer, with the tracking number and link. The number can also be added
+   later. India Post numbers have a check digit, so a mistyped one gets a warning.
+4. Staff mark it as delivered, or as come back. Then it can be sent again, or cancelled to put the parts back in stock.
+
+"Address label" prints an A6 label. Oils, sprays and batteries show a reminder to ask the carrier first, since many refuse them.
+
+### E-way bills
+
+Goods worth more than ₹50,000 with GST need an e-way bill before they move
+([Rule 138](https://www.cggst.com/uploads/document/1754393662-rule-cgst-138.pdf)). The app won't mark such an order as sent
+without one, unless it goes by India Post, which is exempt, or the shop isn't registered for GST.
+
+- States can set a higher limit for goods that stay inside them. The owner can change it in Bill setup, after checking with an
+  accountant. Between states it is always ₹50,000.
+- "Get the file" makes the JSON file that [ewaybillgst.gov.in](https://ewaybillgst.gov.in) takes under Generate Bulk
+  (version 1.0.0621). Staff upload it, then type the number they get back. A courier or transporter can also make the bill.
+- Numbers have 12 digits, and 14 from [1 January 2027](https://taxguru.in/goods-and-service-tax/gstn-proposes-14-digit-bill-numbers-1-january-2027.html).
+  Both are accepted.
+- The end of an e-way bill is worked out at one day for every 200 km, and there is an alert before it runs out.
+- Cancelling the order doesn't cancel the e-way bill. Staff do that on the site within 24 hours, and the order says so.
+
+### HSN codes
+
+- `api/app/data/hsn.tsv.gz` has the 21,762 goods codes from the GST portal, taken from
+  [gst-master-data](https://github.com/mhdstk/gst-master-data) (MIT). A code that isn't on the list can't be saved.
+- `/shop/hsn` suggests codes from the part's name, such as 8511 10 00 for spark plugs. They are only suggestions, and a new
+  code doesn't change the GST rate.
+- Shops with sales up to ₹5 crore a year need 4 digits, larger ones 6. The choice is in Bill setup.
+- The Bills page has a monthly HSN summary, split into B2B and B2C like Table 12 of GSTR-1.
+
+## Turning on Razorpay
 
 To turn on Razorpay, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`, then add the webhook address and secret shown on
 `/shop/billing`. Set `CHAT_URL` if the chat address changes.
@@ -259,7 +302,7 @@ cd web && pnpm check && pnpm build
 ```
 
 The whole API can also be tested with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):
-131 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
+158 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
 
 ```sh
 npm install -g postman-cli
@@ -283,5 +326,8 @@ Postman. The collection in `api/tests/postman/` can also be opened in the Postma
 - Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
 - "Both mirrors" is treated as unclear and asked about.
 - Razorpay has only been tested with a stand-in. Staff record part payments; a payment link always asks for everything that is left.
+- The e-way bill file follows the published format, but it hasn't been uploaded to the real site. There is no direct link to the
+  government's API, which needs a registered provider. E-invoicing, for sales above ₹5 crore, isn't built.
+- Only Blue Dart's tracking link opens the parcel itself. India Post's page asks for the number. For others, staff paste a link.
 - Tamil and Hindi replies need a check by a native speaker.
 - The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

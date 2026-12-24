@@ -33,7 +33,13 @@ export function BillLink({ slip }: { slip: Slip }) {
           : "shadow-control hover:bg-accent",
       )}
     >
-      {pay ? (slip.paid_paise ? `Pay ${rupees(slip.due_paise)}` : "Pay now") : "See the bill"}
+      {slip.address?.open && !slip.address.now
+        ? "Add your address"
+        : pay
+          ? slip.paid_paise
+            ? `Pay ${rupees(slip.due_paise)}`
+            : "Pay now"
+          : "See the bill"}
     </a>
   );
 }
@@ -105,8 +111,8 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
         </div>
         <div className="mt-2.5 flex min-h-9 items-center justify-between gap-3">
           <p role="status" className={cn("text-[0.8125rem]", !done && "text-muted-foreground")}>
-            {slip.ready && !slip.handed_over && slip.status === "confirmed"
-              ? `${slip.delivery_paise ? "On the way." : "Ready to collect."} ${slip.pay_state === "paid" ? "Paid." : slip.pay_state === "part" ? left : "Not paid yet."}`
+            {slip.status === "confirmed" && (slip.parcel || (slip.ready && !slip.handed_over))
+              ? `${slip.parcel ? (slip.parcel.delivered_at ? "Delivered." : "On the way.") : slip.address ? "Packed." : "Ready to collect."} ${slip.pay_state === "paid" ? "Paid." : slip.pay_state === "part" ? left : "Not paid yet."}`
               : slip.pay_state === "part"
                 ? left
                 : ((slip.pay_state && PAID[slip.pay_state]) ?? NOTE[slip.status])}

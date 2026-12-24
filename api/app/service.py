@@ -19,6 +19,7 @@ from .graph import GRAPH, Context
 from .matching import Embedder
 from .pay import Razorpay
 from .replies import order_confirmed, order_sent, say
+from .ship import Dispatch
 from .shop import PartError
 from .text import normalise
 from .till import Till
@@ -64,6 +65,7 @@ class Desk:
         self.till = Till(pool, settings, razorpay or Razorpay(
             settings.razorpay_key_id, settings.razorpay_key_secret, webhook_secret(settings)),
             self._tell)
+        self.dispatch = Dispatch(pool, self.till.link, self._tell)
         self.watch = Watch(pool, settings, self.whatsapp.sandbox, also=self.till.sweep)
 
     # Receiving

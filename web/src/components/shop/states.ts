@@ -37,3 +37,40 @@ export const STATES: [code: string, name: string][] = [
   ["05", "Uttarakhand"],
   ["19", "West Bengal"],
 ];
+
+/** The state for a PIN code, from its first digits. Only where there is one answer. */
+const PIN: [string, string][] = [
+  ["30-34", "08"],
+  ["41-44", "27"],
+  ["45-48", "23"],
+  ["56-59", "29"],
+  ["61-64", "33"],
+  ["70-72", "19"],
+  ["75-77", "21"],
+  ["12-13", "06"],
+  ["14-15", "03"],
+  ["37-38", "24"],
+  ["51-52", "37"],
+];
+const ONE: Record<string, string> = {
+  "11": "07",
+  "17": "02",
+  "18": "01",
+  "49": "22",
+  "50": "36",
+  "60": "33",
+  "67": "32",
+  "68": "32",
+  "69": "32",
+  "78": "18",
+  "80": "10",
+  "83": "20",
+};
+export const stateOfPin = (pin: string) => {
+  const start = pin.slice(0, 2);
+  const range = PIN.find(([span]) => {
+    const [from, to] = span.split("-");
+    return start >= from && start <= to;
+  });
+  return pin.length === 6 ? (ONE[start] ?? range?.[1] ?? null) : null;
+};

@@ -597,6 +597,11 @@ def test_discount_and_delivery_reach_the_total_payment_and_bill(client, chat, or
     act(client, draft, "approve", {"version": draft["version"]})
     assert "Discount: -₹33.33" in last(chat) and "Delivery: ₹50" in last(chat)
     draft = order_of(chat)[-1]
+    # It will be delivered, so the address comes before the payment.
+    assert page(client, draft, "/pay", 409)["code"] == "address"
+    client.put(f"/api/bill/{draft['token']}/send-to", json={
+        "name": "Priya", "phone": "9876500001", "address": "12 Lake View Street",
+        "place": "Madurai", "pincode": "625001", "state": "33"})
     assert pay_online(client, bank, draft)["amount"] == owed
     bill = page(client, draft)["bill"]
     assert bill["total_paise"] == sum(x["total_paise"] for x in bill["lines"]) == owed

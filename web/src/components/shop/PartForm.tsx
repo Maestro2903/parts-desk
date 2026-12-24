@@ -1,3 +1,4 @@
+import { HsnPicker } from "@/components/shop/HsnPicker";
 import { cn } from "cn";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -77,6 +78,7 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
   const [category, setCategory] = useState<Category>(old?.category ?? "brakes");
   const [unit, setUnit] = useState(old?.unit ?? "piece");
   const [rate, setRate] = useState(old?.gst_rate == null ? "usual" : String(old.gst_rate));
+  const [hsn, setHsn] = useState(old?.hsn ?? "");
   const [bikes, setBikes] = useState<string[]>(props.editing?.vehicles ?? []);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +99,7 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
       min_stock: Number(text("min")),
       location: text("location"),
       notes: text("notes"),
-      hsn: text("hsn") || null,
+      hsn: hsn || null,
       gst_rate: rate === "usual" ? null : Number(rate),
       vehicles: bikes,
     };
@@ -244,18 +246,17 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
               className={field}
             />
           </Label>
-          <Label text="HSN code">
-            <input
-              name="hsn"
-              inputMode="numeric"
-              pattern="\d{4}|\d{6}|\d{8}"
-              title="4, 6 or 8 digits"
-              maxLength={8}
-              defaultValue={old?.hsn ?? ""}
-              placeholder="Same as Bill setup"
-              className={field}
+          <div className="grid gap-1.5 font-medium">
+            <span>HSN code</span>
+            <HsnPicker
+              label="HSN code"
+              value={hsn}
+              empty="Same as Bill setup"
+              clear="Same as Bill setup"
+              start={hsn ? "" : old?.name.split(" - ")[0]}
+              onPick={setHsn}
             />
-          </Label>
+          </div>
           <Pick
             id="part-rate"
             text="GST rate"

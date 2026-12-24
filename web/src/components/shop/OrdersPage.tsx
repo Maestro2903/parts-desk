@@ -68,6 +68,7 @@ const FILTERS: Partial<Record<OrderStatus, [Only, string][]>> = {
   confirmed: [
     ["all", "All"],
     ["to_give", "To hand over"],
+    ["on_way", "On the way"],
     ["unpaid", "Not paid"],
   ],
 };
@@ -76,6 +77,7 @@ const NONE: Partial<Record<Only, string>> = {
   look: "Nothing needs a look.",
   back: "Nobody is waiting for parts that have come in.",
   to_give: "Nothing is waiting to be handed over.",
+  on_way: "No parcel is on the way.",
   unpaid: "Everyone has paid.",
 };
 
@@ -397,7 +399,7 @@ function OrdersDesk() {
           ))}
         </div>
         {filters && queue && (
-          <div role="group" aria-label="Show only" className="flex gap-1.5 px-3 pt-2.5">
+          <div role="group" aria-label="Show only" className="flex flex-wrap gap-1.5 px-3 pt-2.5">
             {filters.map(([id, label]) => (
               <button
                 key={id}
@@ -491,13 +493,17 @@ function OrdersDesk() {
                             state={order.part_paid ? "part" : order.unpaid ? "unpaid" : "paid"}
                             plain
                           />
-                          {order.handed_over
-                            ? "Handed over"
-                            : order.ready
-                              ? order.delivery
-                                ? "Out for delivery"
-                                : "Ready to collect"
-                              : "To pack"}
+                          {order.delivered
+                            ? "Delivered"
+                            : order.on_way
+                              ? "On the way"
+                              : order.handed_over
+                                ? "Handed over"
+                                : order.delivery
+                                  ? "To send"
+                                  : order.ready
+                                    ? "Ready to collect"
+                                    : "To pack"}
                         </span>
                       )
                     ) : (

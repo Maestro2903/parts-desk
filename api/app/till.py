@@ -25,6 +25,22 @@ METHODS = {"online": "online", "cash": "in cash", "upi": "by UPI", "card": "by c
            "bank": "by bank transfer"}
 
 
+def address_for(order: dict) -> dict | None:
+    """What the customer's page needs to ask where to send it. None when they collect it."""
+    if not order["to_send"] or order["status"] != "confirmed":
+        return None
+    return {"now": order["send_to"], "usual": order["usual_send_to"],
+            "open": order["handed_over_at"] is None}
+
+
+def parcel_for(order: dict) -> dict | None:
+    parcel = order["shipment"]
+    if not parcel or not parcel["sent_at"] or parcel["returned_at"]:
+        return None
+    return {k: parcel[k] for k in ("method", "carrier", "tracking_no", "track_link", "sent_at",
+                                   "delivered_at")}
+
+
 class Till:
     def __init__(self, pool: ConnectionPool, settings: Settings, razorpay: Razorpay,
                  tell: Callable[[Connection, dict, str, str], None]):
@@ -66,6 +82,7 @@ class Till:
             "upi": upi, "upi_id": shop["upi_id"] if upi else None,
             "says_paid": order["news"] == "says_paid",
             "ready": bool(order["ready_at"]) and not order["handed_over_at"],
+            "address": address_for(order), "parcel": parcel_for(order),
             "paid": paid and {"method": paid["method"], "at": paid["paid_at"]},
             "bill": bill and bill["data"], "credit": credit and credit["data"]}
 
@@ -80,6 +97,9 @@ class Till:
             now = orders.get_order(conn, order_id)
             if now["pay_state"] not in orders.OWING:
                 raise OrderError("This order doesn't need a payment.", "stale")
+            if (to := address_for(now)) and to["open"] and not to["now"]:
+                # Paying makes the bill, and its GST depends on where the parts go.
+                raise OrderError("Tell the shop where to send it first.", "address")
             old = conn.execute("""
                 SELECT *, created_at < now() - make_interval(days => %s) AS old
                 FROM payments WHERE order_id = %s AND status = 'open'""",

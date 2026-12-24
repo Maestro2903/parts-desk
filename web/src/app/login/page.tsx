@@ -29,6 +29,8 @@ const EXAMPLE: Slip = {
   ready: false,
   discount_paise: 0,
   delivery_paise: 0,
+  address: null,
+  parcel: null,
   status: "confirmed",
   created_at: "2026-01-01T00:00:00Z",
   lines: [

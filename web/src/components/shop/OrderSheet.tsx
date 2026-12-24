@@ -7,6 +7,7 @@ import { useApp } from "@/components/AppShell";
 import { Extras } from "@/components/shop/Extras";
 import { Offer } from "@/components/shop/Offer";
 import { Money } from "@/components/shop/Money";
+import { Sending } from "@/components/shop/Sending";
 import { PartPicker } from "@/components/shop/PartPicker";
 import { PartPhoto } from "@/components/PartPhoto";
 import { Status } from "@/components/shop/Status";
@@ -286,6 +287,7 @@ export function OrderSheet(props: {
             act={props.onMoney}
             onCancel={() => setCancelling(true)}
           />
+          <Sending order={order} busy={busy} problem={props.error} act={props.onMoney} />
         </article>
       </div>
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
+from .billing import STATES
 from .replies import rupees
 
 FONTS = Path(__file__).parent / "fonts"
@@ -23,14 +24,9 @@ def money(paise: int) -> str:
     return text if "." in text else text + ".00"
 
 
-class Sheet(FPDF):
-    def __init__(self, data: dict):
-        super().__init__(format="A4")
-        self.data = data
-        self.set_title(f"{data['title']} {data['number']}")
-        self.set_author(data["shop"]["name"])
-        self.set_margins(16, 15)
-        self.set_auto_page_break(True, 20)
+class Page(FPDF):
+    def __init__(self, size):
+        super().__init__(format=size)
         for name in ("NotoSans", "NotoSansTamil", "NotoSansDevanagari"):
             for style, weight in (("", "Regular"), ("B", "Bold")):
                 self.add_font(name, style, FONTS / f"{name}-{weight}.ttf")
@@ -38,8 +34,20 @@ class Sheet(FPDF):
         self.set_text_shaping(True)
 
     def write_in(self, size: float, bold: bool = False, colour=INK) -> None:
+        # After Tamil or Hindi the page is still on that font, but fpdf thinks nothing changed.
+        self.font_family = ""
         self.set_font("NotoSans", "B" if bold else "", size)
         self.set_text_color(*colour)
+
+
+class Sheet(Page):
+    def __init__(self, data: dict):
+        super().__init__("A4")
+        self.data = data
+        self.set_title(f"{data['title']} {data['number']}")
+        self.set_author(data["shop"]["name"])
+        self.set_margins(16, 15)
+        self.set_auto_page_break(True, 20)
 
     def footer(self) -> None:
         self.set_y(-14)
@@ -136,6 +144,55 @@ def draw(data: dict, logo: bytes | None, status: str = "") -> bytes:
         pdf.set_xy(left + width * 0.62, y + 20)
         pdf.write_in(8.5, colour=SOFT)
         pdf.cell(width * 0.38, 5, "Authorised signatory", align="R")
+    return bytes(pdf.output())
+
+
+def label(shop: dict, order: dict) -> bytes:
+    """An A6 address label. The person it goes to is the biggest thing on it."""
+    pdf = Page((105, 148))
+    pdf.set_title(f"Label for order {order['order_no']}")
+    pdf.set_margins(8, 8)
+    pdf.set_auto_page_break(False)
+    pdf.add_page()
+    to, parcel = order["send_to"], order["shipment"] or {}
+
+    def block(rows: list[tuple[str, float, bool]], least: float) -> None:
+        """Smaller letters rather than words cut off."""
+        for size in (1, 0.9, 0.8, 0.7):
+            tall = 0
+            for text, points, bold in rows:
+                pdf.write_in(points * size, bold)
+                tall += len(pdf.multi_cell(0, 1, text, dry_run=True, output="LINES")) \
+                    * points * size * 0.48
+            if tall <= least:
+                break
+        for text, points, bold in rows:
+            pdf.write_in(points * size, bold)
+            pdf.multi_cell(0, points * size * 0.48, text, align="L", **NEXT)
+
+    pdf.write_in(9, colour=SOFT)
+    pdf.cell(0, 5, "To", **NEXT)
+    block([(to["name"], 16, True), (to["address"], 12.5, False),
+           (f"{to['place']}, {STATES[to['state']]}", 12.5, False), (to["pincode"], 20, True),
+           (f"Phone {to['phone']}", 12.5, False)], 72)
+    pdf.set_draw_color(*LINE)
+    pdf.line(8, 90, 97, 90)
+    pdf.set_y(93)
+    pdf.write_in(9, colour=SOFT)
+    pdf.cell(0, 5, "From", **NEXT)
+    town = f"{shop['place']} {shop['pincode']}".strip()
+    block([(x, points, bold) for x, points, bold in (
+        (shop["name"], 10.5, True), (shop["address"].replace("\n", ", "), 9, False),
+        (town, 9, False), (f"Phone {shop['phone']}" if shop["phone"] else "", 9, False)) if x], 27)
+    pdf.line(8, 128, 97, 128)
+    pdf.set_y(130)
+    pdf.write_in(9)
+    bill = f", bill {order['bill_no']}" if order["bill_no"] else ""
+    rows = [f"Order {order['order_no']}{bill}",
+            " ".join(x for x in (parcel.get("carrier"), parcel.get("tracking_no")) if x),
+            f"E-way bill {parcel['eway_no']}" if parcel.get("eway_no") else ""]
+    for text in filter(None, rows):
+        pdf.cell(0, 4.6, text, **NEXT)
     return bytes(pdf.output())
 
 

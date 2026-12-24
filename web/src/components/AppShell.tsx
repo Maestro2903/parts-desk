@@ -4,6 +4,7 @@ import { cn } from "cn";
 import {
   Bell,
   FileText,
+  Hash,
   ChartNoAxesColumn,
   ExternalLink,
   Inbox,
@@ -115,6 +116,7 @@ const NAV: { heading: string; items: NavItem[] }[] = [
     heading: "Setup",
     items: [
       { href: "/shop/billing", label: "Bill setup", icon: ReceiptText, extra: true, need: "setup" },
+      { href: "/shop/hsn", label: "HSN codes", icon: Hash, extra: true, need: "parts" },
       { href: "/shop/team", label: "Team", icon: UserRoundCog, extra: true, need: "setup" },
       { href: "/shop/alerts", label: "Alerts", icon: Bell, extra: true },
       {

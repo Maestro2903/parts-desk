@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { billFile, billListFile, loadBills, rupees, type SavedBill } from "@/lib/api";
+import { billFile, billListFile, hsnListFile, loadBills, rupees, type SavedBill } from "@/lib/api";
 
 const SIZE = 25;
 const HEAD =
@@ -76,12 +76,20 @@ export function BillsPage() {
     <div className="flex h-full flex-col">
       <PageBar title="Bills">
         {can("reports") && month !== "any" && (
-          <Button variant="outline" size="sm" asChild>
-            <a href={billListFile(month)} download>
-              <Download aria-hidden="true" />
-              Spreadsheet
-            </a>
-          </Button>
+          <>
+            <Button variant="outline" size="sm" asChild>
+              <a href={hsnListFile(month)} download title="Table 12 of GSTR-1">
+                <Download aria-hidden="true" />
+                HSN summary
+              </a>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <a href={billListFile(month)} download>
+                <Download aria-hidden="true" />
+                Spreadsheet
+              </a>
+            </Button>
+          </>
         )}
       </PageBar>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2.5 lg:px-4">
@@ -131,7 +139,7 @@ export function BillsPage() {
         </Select>
         {can("reports") && month === "any" && (
           <p className="text-[0.8125rem] text-muted-foreground max-lg:hidden">
-            Pick a month to get its spreadsheet for your accountant.
+            Pick a month to get its spreadsheet and HSN summary for your accountant.
           </p>
         )}
       </div>

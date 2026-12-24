@@ -211,11 +211,13 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
         <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 sm:px-5">
           <p className="basis-full text-[0.8125rem] text-muted-foreground tabular-nums">
             {order.handed_over_at
-              ? `Handed over ${day(order.handed_over_at)}`
+              ? `${order.shipment?.sent_at && !order.shipment.returned_at ? "Sent" : "Handed over"} ${day(order.handed_over_at)}`
               : confirmed
                 ? order.ready_at
-                  ? `${order.delivery_paise ? "Sent out" : "Ready since"} ${day(order.ready_at)}`
-                  : "Not packed yet"
+                  ? `Ready since ${day(order.ready_at)}`
+                  : order.to_send
+                    ? "Not sent yet"
+                    : "Not packed yet"
                 : "Never handed over"}
             {order.bill_no ? `, bill ${order.bill_no}` : ""}
           </p>
@@ -246,31 +248,33 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
               </a>
             </Button>
           )}
-          {confirmed && can("pack") && !order.ready_at && !order.handed_over_at && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                act(async (now) => {
-                  const next = await readyToCollect(now);
-                  toast(
-                    now.channel === "shop"
-                      ? "Saved. Tell the customer yourself"
-                      : now.delivery_paise
-                        ? "The customer knows it's on the way"
+          {confirmed &&
+            can("pack") &&
+            !order.to_send &&
+            !order.ready_at &&
+            !order.handed_over_at && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  act(async (now) => {
+                    const next = await readyToCollect(now);
+                    toast(
+                      now.channel === "shop"
+                        ? "Saved. Tell the customer yourself"
                         : "The customer has been told to come",
-                  );
-                  return next;
-                })
-              }
-            >
-              {order.delivery_paise ? "Out for delivery" : "Ready to collect"}
-            </Button>
-          )}
+                    );
+                    return next;
+                  })
+                }
+              >
+                Ready to collect
+              </Button>
+            )}
           {confirmed && can("pack") && !order.handed_over_at && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => act(handOver)}>
-              Hand over
+              {order.to_send ? "Collected at the shop" : "Hand over"}
             </Button>
           )}
         </div>

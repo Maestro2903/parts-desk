@@ -1,7 +1,11 @@
 """Order rules. Every price, stock check and total comes from the parts table in this file."""
 
+import re
+
 from psycopg import Connection
 from psycopg.types.json import Jsonb
+
+from . import transit
 
 MAX_QTY = 100
 UNANSWERED = "The customer hasn't answered the question"
@@ -133,7 +137,8 @@ def get_order(conn: Connection, order_id) -> dict | None:
                c.note AS customer_note,
                o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.ready_at,
                o.handed_over_at,
-               o.news, c.bill_to,
+               o.news, c.bill_to, o.send_to, c.send_to AS usual_send_to,
+               o.to_send OR o.delivery_paise > 0 AS to_send,
                (SELECT question FROM clarifications q WHERE q.order_id = o.id
                 AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question,
                (SELECT to_jsonb(f) FROM (
@@ -150,8 +155,50 @@ def get_order(conn: Connection, order_id) -> dict | None:
     lines = get_lines(conn, order_id)
     # Stock may have come since the reasons were written.
     look = order["needs_person"] and bool(notes or line_reasons(lines))
-    return {**order, "notes": notes, "needs_person": look, "lines": lines,
-            **money(conn, order)}
+    whole = {**order, "notes": notes, "needs_person": look, "lines": lines,
+             **money(conn, order)}
+    return {**whole, **transport(conn, whole)}
+
+
+def transport(conn: Connection, order: dict) -> dict:
+    """The parcel, the e-way bill rule for it, and what staff should know before it goes."""
+    parcel = conn.execute("""
+        SELECT method, carrier, tracking_no, tracking_url, vehicle_no, transporter_id, distance_km,
+               eway_no, eway_at, eway_by_carrier, sent_at, delivered_at, returned_at
+        FROM shipments WHERE order_id = %s ORDER BY returned_at DESC NULLS FIRST LIMIT 1""",
+        (order["id"],)).fetchone()
+    if parcel:
+        parcel["track_link"] = transit.track_link(parcel["carrier"], parcel["tracking_no"],
+                                                  parcel["tracking_url"])
+        parcel["eway_until"] = (transit.ends(parcel["eway_at"].astimezone(transit.IST),
+                                             parcel["distance_km"])
+                                if parcel["eway_no"] and parcel["distance_km"] else None)
+    if not order["payable"]:
+        return {"shipment": parcel, "eway": None, "warnings": []}
+    shop = conn.execute("SELECT state, tax_mode, gst_rate, eway_limit_paise "
+                        "FROM shop_profile").fetchone()
+    lines = conn.execute("""
+        SELECT l.line_total_paise AS paise, p.name, coalesce(p.gst_rate, %s) = 0 AS exempt
+        FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = %s""",
+        (shop["gst_rate"], order["id"])).fetchall()
+    # Goods without GST don't count towards the limit.
+    exempt = sum(x["paise"] or 0 for x in lines if x["exempt"]) * (shop["tax_mode"] == "regular")
+    to = order["send_to"] or {}
+    warnings = []
+    billed = conn.execute("SELECT data -> 'to' ->> 'state_code' AS state, data ->> 'tax_mode' "
+                          "AS mode, data -> 'to' ->> 'gstin' AS gstin FROM bills "
+                          "WHERE order_id = %s AND kind = 'bill'", (order["id"],)).fetchone()
+    if (billed and to and billed["mode"] == "regular" and not billed["gstin"]
+            and billed["state"] != to["state"]):
+        warnings.append("The bill was made for another state than this address, so it shows the "
+                        "wrong kind of GST. Ask your accountant how to correct it.")
+    risky = [x["name"] for x in lines if re.search(transit.RISKY, x["name"].lower())]
+    if risky:
+        warnings.append(f"Post and couriers often refuse oils, sprays and batteries. Ask before "
+                        f"you pack {risky[0]}{' and others' if len(risky) > 1 else ''}.")
+    return {"shipment": parcel, "warnings": warnings,
+            "eway": transit.rule(shop, to.get("state", ""), order["total_paise"] - exempt,
+                                 parcel and parcel["method"])}
 
 
 # Some line asks for more than the shelf has. `o` is the order.

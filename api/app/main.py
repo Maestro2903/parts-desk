@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from . import billing, media, offers, orders, photos, shop, team, whatsapp
+from . import billing, hsn, media, offers, orders, photos, shop, team, whatsapp
 from .alerts import PushFailed
 from .config import Settings, get_settings
 from .db import make_pool, migrate
@@ -30,6 +30,7 @@ from .samples import add_samples
 from .seed import STAFF_EMAIL, refill, seed
 from .service import Desk, LimitReached, webhook_secret
 from .text import VEHICLES
+from .till import address_for, parcel_for
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -146,6 +147,9 @@ def known_state(code: str) -> str:
     return code
 
 
+Pincode = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^([1-9]\d{5})?$")]
+
+
 class Profile(BaseModel):
     """Everything on the shop's bills, saved together."""
     name: Words
@@ -162,6 +166,41 @@ class Profile(BaseModel):
                                              pattern=r"^[A-Za-z0-9]{1,3}$")]
     footer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
     upi_id: Short = ""
+    place: Short = ""
+    pincode: Pincode = ""
+    hsn_digits: Literal[4, 6] = 4
+    eway_limit_paise: int = Field(default=50_000_00, ge=50_000_00, le=5_00_000_00)
+
+
+class SendTo(BaseModel):
+    """Everything a parcel needs. The person it goes to may not be the one who ordered."""
+    name: Words
+    phone: Annotated[str, StringConstraints(max_length=30), AfterValidator(lambda x: as_phone(x))]
+    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5,
+                                              max_length=200)]
+    place: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=50)]
+    pincode: Annotated[Pincode, StringConstraints(min_length=6)]
+    state: Annotated[State, StringConstraints(min_length=2)]
+
+
+class Parcel(BaseModel):
+    method: Literal["post", "courier", "transport", "own"]
+    carrier: Short = ""
+    tracking_no: Short = ""
+    tracking_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300,
+                                                   pattern=r"^(https://\S+)?$")] = ""
+    vehicle_no: Annotated[str, StringConstraints(max_length=20)] = ""
+    transporter_id: Annotated[str, StringConstraints(max_length=20)] = ""
+    distance_km: int | None = Field(default=None, ge=1, le=4000)
+    eway_no: Annotated[str, StringConstraints(max_length=25)] = ""
+    eway_by_carrier: bool = False
+    # True when the parts leave the shop now. Otherwise the details are only saved.
+    send: bool = False
+
+
+class UseCode(BaseModel):
+    ids: list[UUID] = Field(min_length=1, max_length=500)
+    hsn: Annotated[Hsn, StringConstraints(min_length=4)]
 
 
 class BillTo(BaseModel):
@@ -313,6 +352,7 @@ def public_slip(order: dict) -> dict:
         "handed_over": order["handed_over_at"] is not None,
         "ready": order["ready_at"] is not None,
         "discount_paise": order["discount_paise"], "delivery_paise": order["delivery_paise"],
+        "address": address_for(order), "parcel": parcel_for(order),
         "lines": [{
             "id": x["id"], "qty": x["qty"], "name": x["part_name"] or x["raw_text"],
             "short": bool(x["part_id"] and x["qty"] and not x["stock_ok"]),
@@ -658,6 +698,14 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         d.till.says_paid(payable(token, d)["id"])
         return pay_page(token, d)
 
+    @app.put("/api/bill/{token}/send-to")
+    def send_to(token: str, body: SendTo, d: DeskDep):
+        found = payable(token, d)
+        if not found["address"]:
+            raise HTTPException(409, "This order is collected at the shop.")
+        d.dispatch.save_address(found["id"], body.model_dump(), "customer")
+        return pay_page(token, d)
+
     def as_file(found: tuple[bytes, str] | None) -> Response:
         if not found:
             raise HTTPException(404, "There is no bill yet.")
@@ -730,6 +778,36 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         name = f'attachment; filename="bills-{month}.csv"'
         return Response(text, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": name})
+
+    @app.get("/api/staff/bills/{month}/hsn.csv")
+    def hsn_list(month: Annotated[str, Path(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")], d: DeskDep,
+                 user: Reports):
+        with d.pool.connection() as conn:
+            text = billing.hsn_summary(conn, month)
+        name = f'attachment; filename="hsn-{month}.csv"'
+        return Response(text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": name})
+
+    @app.get("/api/staff/hsn")
+    def find_hsn(user: Parts, q: Annotated[str, Query(max_length=60)] = ""):
+        return {"codes": hsn.search(q)}
+
+    @app.get("/api/staff/hsn/check")
+    def check_hsn(d: DeskDep, user: Parts):
+        with d.pool.connection() as conn:
+            profile = billing.profile(conn)
+            parts = conn.execute("SELECT id::text, name, sku, hsn FROM parts WHERE active "
+                                 "ORDER BY name").fetchall()
+        return {"parts": hsn.check(parts, profile), "digits": profile["hsn_digits"],
+                "usual": {"code": profile["hsn"], "text": hsn.describe(profile["hsn"])},
+                "tax_mode": profile["tax_mode"]}
+
+    @app.post("/api/staff/hsn")
+    def use_hsn(body: UseCode, d: DeskDep, user: Parts):
+        with d.pool.connection() as conn:
+            for part_id in sorted(set(body.ids)):
+                shop.update_part(conn, part_id, user.id, {"hsn": body.hsn})
+        return {"changed": len(set(body.ids))}
 
     @app.get("/api/staff/bills")
     def bills(d: DeskDep, user: TakeMoney, search: Annotated[str, Query(max_length=60)] = "",
@@ -1001,7 +1079,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def list_orders(d: DeskDep, user: Staff,
                     status: Literal["awaiting_approval", "collecting", "confirmed", "rejected"]
                     = "awaiting_approval",
-                    only: Literal["all", "to_give", "unpaid", "look", "back"] = "all",
+                    only: Literal["all", "to_give", "on_way", "unpaid", "look", "back"] = "all",
                     search: Annotated[str, Query(max_length=60)] = "",
                     page: Annotated[int, Query(ge=1, le=10000)] = 1,
                     size: Annotated[int, Query(ge=1, le=100)] = 20):
@@ -1010,11 +1088,15 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         scope = {"s": shown, "q": shop.like(search),
                  "n": size, "skip": (page - 1) * size}
         to_give = "(o.status = 'confirmed' AND o.payable AND o.handed_over_at IS NULL)"
-        kept = {"all": "true", "to_give": to_give, "unpaid": orders.UNPAID,
+        on_way = """(o.status = 'confirmed' AND EXISTS (SELECT 1 FROM shipments s
+            WHERE s.order_id = o.id AND s.sent_at IS NOT NULL AND s.delivered_at IS NULL
+            AND s.returned_at IS NULL))"""
+        kept = {"all": "true", "to_give": to_give, "on_way": on_way, "unpaid": orders.UNPAID,
                 "look": orders.LOOK, "back": orders.BACK}[only]
         with d.pool.connection() as conn:
             left = conn.execute(f"""
                 SELECT count(*) FILTER (WHERE {to_give}) AS to_give,
+                       count(*) FILTER (WHERE {on_way}) AS on_way,
                        count(*) FILTER (WHERE {orders.UNPAID}) AS unpaid,
                        count(*) FILTER (WHERE {orders.LOOK}) AS look,
                        count(*) FILTER (WHERE {orders.BACK}) AS back
@@ -1026,7 +1108,9 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status,
                        {orders.LOOK} AS needs_person,
                        o.reply_waiting, o.news, o.payable, o.ready_at IS NOT NULL AS ready,
-                       o.delivery_paise > 0 AS delivery,
+                       o.to_send OR o.delivery_paise > 0 AS delivery, {on_way} AS on_way,
+                       EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id
+                               AND s.delivered_at IS NOT NULL) AS delivered,
                        CASE WHEN o.status <> 'awaiting_approval' THEN NULL
                             WHEN f.status = 'open' THEN 'asked'
                             WHEN {orders.SHORT}
@@ -1158,6 +1242,49 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def ready_to_collect(order_id: OrderId, d: DeskDep, user: Pack, later: BackgroundTasks):
         d.till.ready(order_id, user.id)
         return fresh(d, order_id, later)
+
+    @app.put("/api/staff/orders/{order_id}/send-to")
+    def staff_send_to(order_id: OrderId, body: SendTo, d: DeskDep, user: Pack,
+                      later: BackgroundTasks):
+        d.dispatch.save_address(order_id, body.model_dump(), f"staff:{user.id}")
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/ask-address")
+    def ask_address(order_id: OrderId, d: DeskDep, user: Sell, later: BackgroundTasks):
+        d.dispatch.ask_address(order_id)
+        return fresh(d, order_id, later)
+
+    @app.put("/api/staff/orders/{order_id}/shipment")
+    def shipment(order_id: OrderId, body: Parcel, d: DeskDep, user: Pack,
+                 later: BackgroundTasks):
+        d.dispatch.save(order_id, user.id, body.model_dump(exclude={"send"}), body.send)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/delivered")
+    def delivered(order_id: OrderId, d: DeskDep, user: Pack, later: BackgroundTasks):
+        d.dispatch.arrived(order_id, user.id)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/came-back")
+    def came_back(order_id: OrderId, d: DeskDep, user: Pack, later: BackgroundTasks):
+        d.dispatch.came_back(order_id, user.id)
+        return fresh(d, order_id, later)
+
+    @app.get("/api/staff/orders/{order_id}/label")
+    def address_label(order_id: OrderId, d: DeskDep, user: Pack):
+        return as_file(d.dispatch.label(order_id))
+
+    @app.post("/api/staff/orders/{order_id}/eway-file")
+    def eway_file(order_id: OrderId, d: DeskDep, user: Pack, later: BackgroundTasks):
+        """The file is made from the bill, so this makes the bill too."""
+        with d.pool.connection() as conn:
+            order = orders.get_order(conn, order_id)
+        if not order or not order["send_to"]:
+            raise orders.OrderError("Add the delivery address first.", "address")
+        d.till.make_bill(order_id)
+        data, name = d.dispatch.eway_file(order_id)
+        tell(d, later)
+        return {"name": name, "file": data}
 
     @app.post("/api/staff/orders/{order_id}/hand-over")
     def hand_over(order_id: OrderId, d: DeskDep, user: Pack, later: BackgroundTasks):

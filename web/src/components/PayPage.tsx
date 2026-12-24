@@ -2,6 +2,7 @@
 
 import { Check, Download, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { AddressForm, AddressLines } from "@/components/AddressForm";
 import { BillPaper, day } from "@/components/BillPaper";
 import { BillLoading } from "@/components/Loading";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import {
   logoUrl,
   owing,
   rupees,
+  saveOwnAddress,
   sayPaid,
   startPayment,
   type PayPage as Page,
@@ -35,6 +37,7 @@ export function PayPage({ token }: { token: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [changing, setChanging] = useState(false);
 
   const load = useCallback(() => {
     setError(null);
@@ -105,6 +108,9 @@ export function PayPage({ token }: { token: string }) {
   }
 
   const unpaid = owing(page.pay_state);
+  const { address, parcel } = page;
+  // The GST depends on where it goes, so the address comes before the money.
+  const asking = Boolean(address?.open && (!address.now || changing));
   const part = page.pay_state === "part";
   const status = page.paid
     ? `Paid ${HOW[page.paid.method]}`
@@ -173,14 +179,10 @@ export function PayPage({ token }: { token: string }) {
             </>
           )}
 
-          {page.ready && page.status === "confirmed" && (
-            <p className="mt-3 font-medium text-brand">
-              {page.delivery_paise
-                ? "Your parts are on the way."
-                : "Your parts are ready to collect."}
-            </p>
+          {page.ready && page.status === "confirmed" && !address && (
+            <p className="mt-3 font-medium text-brand">Your parts are ready to collect.</p>
           )}
-          {unpaid && !checking && (
+          {unpaid && !checking && !asking && (
             <div className="mt-5 space-y-4">
               {page.online && (
                 <Button
@@ -232,7 +234,11 @@ export function PayPage({ token }: { token: string }) {
                 </div>
               )}
               {!page.online && !page.upi && (
-                <p className="text-muted-foreground">Pay at the shop when you collect it.</p>
+                <p className="text-muted-foreground">
+                  {address
+                    ? "The shop will tell you how to pay."
+                    : "Pay at the shop when you collect it."}
+                </p>
               )}
             </div>
           )}
@@ -242,6 +248,68 @@ export function PayPage({ token }: { token: string }) {
             </p>
           )}
         </section>
+
+        {parcel && page.status === "confirmed" && (
+          <section
+            aria-label="Your parcel"
+            className="space-y-3 rounded-2xl bg-card p-5 shadow-card sm:p-6"
+          >
+            <h2 className="text-base font-semibold">
+              {parcel.delivered_at ? `Delivered on ${day(parcel.delivered_at)}` : "On the way"}
+            </h2>
+            <p>
+              {parcel.carrier
+                ? `Sent with ${parcel.carrier} on ${day(parcel.sent_at)}.`
+                : `The shop is bringing it. It left on ${day(parcel.sent_at)}.`}
+              {parcel.tracking_no && (
+                <>
+                  {" "}
+                  Tracking number{" "}
+                  <span className="font-medium select-all">{parcel.tracking_no}</span>.
+                </>
+              )}
+            </p>
+            {parcel.track_link && !parcel.delivered_at && (
+              <Button asChild variant="outline" className="h-11 w-full">
+                <a href={parcel.track_link} target="_blank" rel="noreferrer">
+                  Track it
+                </a>
+              </Button>
+            )}
+          </section>
+        )}
+        {address && page.status === "confirmed" && (address.open || address.now) && (
+          <section
+            aria-label="Delivery address"
+            className="rounded-2xl bg-card p-5 shadow-card sm:p-6"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-base font-semibold">
+                {asking ? "Where should we send it?" : "Goes to"}
+              </h2>
+              {address.open && address.now && !page.bill && (
+                <Button size="sm" variant="ghost" onClick={() => setChanging(!changing)}>
+                  {changing ? "Keep it" : "Change"}
+                </Button>
+              )}
+            </div>
+            {asking ? (
+              <AddressForm
+                start={address.now ?? address.usual ?? {}}
+                busy={busy}
+                save={unpaid && page.online ? "Save and go to payment" : "Save address"}
+                onSave={(to) =>
+                  void act(async () => {
+                    setPage(await saveOwnAddress(token, to));
+                    setChanging(false);
+                  })
+                }
+              />
+            ) : (
+              address.now && <AddressLines to={address.now} />
+            )}
+          </section>
+        )}
 
         {page.credit && (
           <Paper token={token} kind="credit">

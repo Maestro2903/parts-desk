@@ -9,11 +9,13 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta
 
 import httpx
 from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
+from . import transit
 from .config import Settings
 from .orders import SHORT
 
@@ -110,6 +112,25 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
         if row["n"]:
             count = "A customer" if row["n"] == 1 else f"{row['n']} customers"
             add(news, f"{count} {title}", detail, f"/shop?order={row['id']}", row["newest"])
+    for parcel in conn.execute("""
+            SELECT s.order_id::text AS id, o.order_no, s.eway_no, s.eway_at, s.distance_km,
+                   s.sent_at < now() - interval '7 days' AS late
+            FROM shipments s JOIN orders o ON o.id = s.order_id
+            WHERE o.status = 'confirmed' AND s.sent_at IS NOT NULL AND s.delivered_at IS NULL
+              AND s.returned_at IS NULL AND s.sent_at > now() - interval '60 days'
+            ORDER BY s.sent_at""").fetchall():
+        link, no = f"/shop?order={parcel['id']}", parcel["order_no"]
+        if parcel["eway_no"] and parcel["distance_km"]:
+            end = transit.ends(parcel["eway_at"].astimezone(transit.IST), parcel["distance_km"])
+            left = end - datetime.now(transit.IST)
+            if timedelta(hours=-24) < left < timedelta(hours=12):
+                add(f"eway:{no}", f"The e-way bill for order {no} "
+                    f"{'has run out' if left < timedelta() else 'runs out tonight'}",
+                    "If the parcel is still on the road, ask the carrier to extend it. That is "
+                    "only possible within 8 hours of the end.", link)
+        if parcel["late"]:
+            add(f"parcel:{no}", f"Order {no} was sent over 7 days ago",
+                "Check with the carrier, then mark it as delivered or returned.", link)
     failed = conn.execute("""
         SELECT count(*) AS n, (array_agg(order_id::text))[1] AS id FROM payments
         WHERE status IN ('paid', 'refunding') AND refund_error IS NOT NULL""").fetchone()
