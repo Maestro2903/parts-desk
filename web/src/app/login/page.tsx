@@ -22,6 +22,8 @@ const EXAMPLE: Slip = {
   order_no: 1042,
   token: null,
   pay_state: null,
+  paid_paise: 0,
+  due_paise: 0,
   bill_no: null,
   handed_over: false,
   ready: false,

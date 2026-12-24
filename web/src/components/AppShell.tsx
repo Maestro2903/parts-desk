@@ -3,6 +3,7 @@
 import { cn } from "cn";
 import {
   Bell,
+  FileText,
   ChartNoAxesColumn,
   ExternalLink,
   Inbox,
@@ -11,6 +12,7 @@ import {
   Package,
   ReceiptText,
   Search,
+  UserRound,
   UserRoundCog,
   Users,
   Wallet,
@@ -33,8 +35,18 @@ import { CommandMenu } from "@/components/shop/CommandMenu";
 import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { loadAlerts, loadMe, loadQueue, loadShopParts, signOut, type Part } from "@/lib/api";
+import {
+  loadAlerts,
+  loadMe,
+  loadQueue,
+  loadShopParts,
+  signOut,
+  type Can,
+  type Me,
+  type Part,
+} from "@/lib/api";
 import { CHAT_URL } from "@/lib/site";
 
 type App = {
@@ -50,8 +62,13 @@ type App = {
   /** Open alerts. */
   problems: number;
   setProblems: (count: number) => void;
-  /** Can open Bill setup and Team. */
-  owner: boolean;
+  /** Null until it has loaded. */
+  me: Me | null;
+  reloadMe: () => void;
+  /** What this person's role allows. The server checks it again. */
+  can: (what: Can) => boolean;
+  /** The pages they can open. */
+  pages: NavItem[];
   leave: () => void;
   openMenu: () => void;
 };
@@ -75,32 +92,38 @@ export const toggleSidebar = () => {
 };
 
 /** On a phone, `extra` pages are in the "More" menu instead of the bar. */
-type NavItem = {
+export type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
   extra?: boolean;
-  /** Hidden from staff. The server refuses them too. */
-  owner?: boolean;
+  need?: Can;
 };
 const NAV: { heading: string; items: NavItem[] }[] = [
   {
     heading: "Shop",
     items: [
       { href: "/shop", label: "Orders", icon: Inbox },
-      { href: "/shop/overview", label: "Overview", icon: ChartNoAxesColumn },
+      { href: "/shop/overview", label: "Overview", icon: ChartNoAxesColumn, need: "reports" },
       { href: "/shop/stock", label: "Stock", icon: Package },
-      { href: "/shop/payments", label: "Payments", icon: Wallet },
-      { href: "/shop/customers", label: "Customers", icon: Users },
+      { href: "/shop/payments", label: "Payments", icon: Wallet, need: "take_money" },
+      { href: "/shop/bills", label: "Bills", icon: FileText, extra: true, need: "take_money" },
+      { href: "/shop/customers", label: "Customers", icon: Users, need: "sell" },
     ],
   },
   {
     heading: "Setup",
     items: [
-      { href: "/shop/billing", label: "Bill setup", icon: ReceiptText, extra: true, owner: true },
-      { href: "/shop/team", label: "Team", icon: UserRoundCog, extra: true, owner: true },
+      { href: "/shop/billing", label: "Bill setup", icon: ReceiptText, extra: true, need: "setup" },
+      { href: "/shop/team", label: "Team", icon: UserRoundCog, extra: true, need: "setup" },
       { href: "/shop/alerts", label: "Alerts", icon: Bell, extra: true },
-      { href: "/shop/whatsapp", label: "WhatsApp", icon: MessageCircle, extra: true },
+      {
+        href: "/shop/whatsapp",
+        label: "WhatsApp",
+        icon: MessageCircle,
+        extra: true,
+        need: "reports",
+      },
     ],
   },
 ];
@@ -114,16 +137,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [waiting, setWaiting] = useState(0);
   const [problems, setProblems] = useState(0);
   const [menu, setMenu] = useState(false);
-  const [me, setMe] = useState<{ name: string; owner: boolean } | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
 
   const reloadParts = useCallback(() => {
     setPartsFailed(false);
     loadShopParts().then(setEveryPart, () => setPartsFailed(true));
   }, []);
 
+  const reloadMe = useCallback(() => void loadMe().then(setMe, () => {}), []);
+
   useEffect(() => {
     reloadParts();
-    loadMe().then(setMe, () => {});
+    reloadMe();
     loadQueue("awaiting_approval", "", 1, 1).then(
       (queue) => setWaiting(queue.counts.awaiting_approval ?? 0),
       () => {},
@@ -132,7 +157,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       (found) => setProblems(found.now.length),
       () => {},
     );
-  }, [reloadParts]);
+  }, [reloadParts, reloadMe]);
 
   const leave = useCallback(() => {
     void signOut().then(
@@ -156,6 +181,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", listen);
   }, []);
 
+  const can = useCallback((what: Can) => me?.can.includes(what) ?? false, [me]);
+  const pages = useMemo(
+    () => NAV.flatMap((group) => group.items).filter((item) => !item.need || can(item.need)),
+    [can],
+  );
+  const closed =
+    me !== null &&
+    NAV.some((group) => group.items.some((item) => item.href === path && !pages.includes(item)));
+
   const app = useMemo<App>(
     () => ({
       parts,
@@ -168,11 +202,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setWaiting,
       problems,
       setProblems,
-      owner: me?.owner ?? false,
+      me,
+      reloadMe,
+      can,
+      pages,
       leave,
       openMenu: () => setMenu(true),
     }),
-    [parts, everyPart, partsFailed, reloadParts, waiting, problems, me, leave],
+    [
+      parts,
+      everyPart,
+      partsFailed,
+      reloadParts,
+      waiting,
+      problems,
+      me,
+      reloadMe,
+      can,
+      pages,
+      leave,
+    ],
   );
 
   return (
@@ -208,33 +257,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {group.heading}
                 </h2>
                 <div className="space-y-0.5">
-                  {group.items
-                    .filter((item) => !item.owner || me?.owner)
-                    .map((item) => (
-                      <Hint key={item.href} label={item.label}>
-                        <Link
-                          href={item.href}
-                          aria-current={path === item.href ? "page" : undefined}
-                          className={cn(
-                            "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                            path === item.href && "bg-card text-foreground shadow-card",
-                          )}
-                        >
-                          <item.icon className="size-4 shrink-0" aria-hidden="true" />
-                          <span className="mini:sr-only">{item.label}</span>
-                          <Count
-                            n={
-                              item.href === "/shop"
-                                ? waiting
-                                : item.href === "/shop/alerts"
-                                  ? problems
-                                  : 0
-                            }
-                            word={item.href === "/shop" ? "waiting" : "to look at"}
-                          />
-                        </Link>
-                      </Hint>
-                    ))}
+                  {group.items.map((item) =>
+                    !me && item.need ? (
+                      <div key={item.href} className="flex h-9 items-center px-2.5">
+                        <Skeleton className="h-4 w-24 mini:w-4" />
+                      </div>
+                    ) : (
+                      pages.includes(item) && (
+                        <Hint key={item.href} label={item.label}>
+                          <Link
+                            href={item.href}
+                            aria-current={path === item.href ? "page" : undefined}
+                            className={cn(
+                              "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                              path === item.href && "bg-card text-foreground shadow-card",
+                            )}
+                          >
+                            <item.icon className="size-4 shrink-0" aria-hidden="true" />
+                            <span className="mini:sr-only">{item.label}</span>
+                            <Count
+                              n={
+                                item.href === "/shop"
+                                  ? waiting
+                                  : item.href === "/shop/alerts"
+                                    ? problems
+                                    : 0
+                              }
+                              word={item.href === "/shop" ? "waiting" : "to look at"}
+                            />
+                          </Link>
+                        </Hint>
+                      )
+                    ),
+                  )}
                 </div>
               </div>
             ))}
@@ -251,66 +306,101 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="mini:sr-only">Customer chat</span>
               </a>
             </Hint>
-            <div className="flex mini:flex-col-reverse">
+            <div className="flex border-t pt-2 mini:flex-col">
+              <Hint label="Your account">
+                <Link
+                  href="/shop/account"
+                  aria-label="Your account"
+                  aria-current={path === "/shop/account" ? "page" : undefined}
+                  className={cn(
+                    "flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring mini:flex-none",
+                    path === "/shop/account" && "bg-card text-foreground shadow-card",
+                  )}
+                >
+                  <UserRound className="size-4 shrink-0" aria-hidden="true" />
+                  {me ? (
+                    <span className="truncate mini:hidden">{me.name}</span>
+                  ) : (
+                    <Skeleton className="h-4 w-20 mini:hidden" />
+                  )}
+                </Link>
+              </Hint>
+              <ThemeButton className="text-muted-foreground" />
               <Hint label="Sign out">
                 <Button
                   variant="ghost"
+                  size="icon"
                   onClick={leave}
                   aria-label="Sign out"
-                  className="flex-1 justify-start gap-2.5 px-2.5! text-muted-foreground mini:flex-none"
+                  className="text-muted-foreground"
                 >
                   <LogOut aria-hidden="true" />
-                  <span className="truncate mini:hidden">
-                    Sign out{me && !me.owner && ` ${me.name}`}
-                  </span>
                 </Button>
               </Hint>
-              <ThemeButton className="text-muted-foreground" />
             </div>
           </div>
         </aside>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-card lg:my-2 lg:mr-2 lg:rounded-xl lg:shadow-card">
-          {children}
+          {closed ? <Closed /> : children}
         </div>
 
         <nav
           aria-label="Main"
           className="flex shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
-          {NAV.flatMap((group) => group.items)
+          {(me ? pages : NAV.flatMap((group) => group.items))
             .filter((item) => !item.extra)
-            .map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={path === item.href ? "page" : undefined}
-                className={cn(
-                  "flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted-foreground outline-none focus-visible:bg-accent",
-                  path === item.href && "text-foreground",
-                )}
-              >
-                <item.icon
-                  className="size-5"
-                  strokeWidth={path === item.href ? 2.25 : 1.75}
-                  aria-hidden="true"
-                />
-                {item.label}
-                {item.href === "/shop" && waiting > 0 && ` (${waiting})`}
-              </Link>
-            ))}
+            .map((item) =>
+              !me && item.need ? (
+                <div key={item.href} className="grid h-14 flex-1 place-items-center">
+                  <Skeleton className="h-8 w-10" />
+                </div>
+              ) : (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={path === item.href ? "page" : undefined}
+                  className={cn(
+                    "flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-muted-foreground outline-none focus-visible:bg-accent",
+                    path === item.href && "text-foreground",
+                  )}
+                >
+                  <item.icon
+                    className="size-5"
+                    strokeWidth={path === item.href ? 2.25 : 1.75}
+                    aria-hidden="true"
+                  />
+                  {item.label}
+                  {item.href === "/shop" && waiting > 0 && ` (${waiting})`}
+                </Link>
+              ),
+            )}
         </nav>
       </div>
 
       <CommandMenu
         open={menu}
         onOpenChange={setMenu}
-        owner={me?.owner ?? false}
+        pages={pages}
         parts={parts ?? []}
         onLeave={leave}
         go={(href) => router.push(href)}
       />
     </AppContext.Provider>
+  );
+}
+
+/** Shown when someone opens a page their role doesn't include, from a link for example. */
+function Closed() {
+  return (
+    <main className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+      <h1 className="text-lg font-semibold">Your role doesn't include this page</h1>
+      <p className="text-muted-foreground">If you need it, ask the owner to change your role.</p>
+      <Button asChild variant="outline" className="mt-1">
+        <Link href="/shop">Go to orders</Link>
+      </Button>
+    </main>
   );
 }
 

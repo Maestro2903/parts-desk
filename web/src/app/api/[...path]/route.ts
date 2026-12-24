@@ -20,8 +20,8 @@ async function forward(request: Request): Promise<Response> {
   }
   const staff = url.pathname.startsWith("/api/staff/");
   if (staff) {
-    const password = (await cookies()).get(STAFF_COOKIE)?.value;
-    if (password) headers.set("authorization", `Bearer ${password}`);
+    const key = (await cookies()).get(STAFF_COOKIE)?.value;
+    if (key) headers.set("authorization", `Bearer ${key}`);
   }
 
   try {
@@ -33,7 +33,7 @@ async function forward(request: Request): Promise<Response> {
       cache: "no-store",
       signal: AbortSignal.timeout(85_000),
     });
-    // An old password is dropped, so the next page load asks for the new one.
+    // A sign-in that ended is dropped, so the next page load asks for a new one.
     if (staff && answer.status === 401) {
       (await cookies()).set(STAFF_COOKIE, "", { path: "/", maxAge: 0 });
     }

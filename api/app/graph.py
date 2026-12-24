@@ -222,7 +222,8 @@ def talk(state: State, runtime: Run) -> State:
             found = match_part(conn, [item.text, item.english], item.vehicle,
                                runtime.context.embed, _said(state, item))
             if found.sure:
-                p = conn.execute("SELECT name, price_paise, unit, stock_qty FROM parts "
+                p = conn.execute("SELECT name, price_paise, unit, "
+                                 "free_stock(id, NULL) AS stock_qty FROM parts "
                                  "WHERE id = %s", (found.best.part_id,)).fetchone()
                 stock = say("in_stock" if p["stock_qty"] else "out_of_stock", language)
                 rows.append(say("price", language, name=p["name"], unit=p["unit"],

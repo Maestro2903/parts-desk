@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
 import { matches, SearchBox } from "@/components/Catalogue";
 import { CATEGORIES, CATEGORY_IDS } from "@/components/categories";
+import { TableLoading } from "@/components/Loading";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { PartPhoto } from "@/components/PartPhoto";
@@ -24,7 +25,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { rupees, updatePart, type Part } from "@/lib/api";
 
 const SIZES = [10, 25, 50, 100];
@@ -76,7 +76,8 @@ function useView() {
 }
 
 function Stock() {
-  const { parts, everyPart, partsFailed, reloadParts, setPart } = useApp();
+  const { parts, everyPart, partsFailed, reloadParts, setPart, can } = useApp();
+  const edits = can("parts");
   const view = useView();
   const [typed, setTyped] = useState(view.search);
   const [adding, setAdding] = useState(false);
@@ -198,19 +199,23 @@ function Stock() {
           <Download aria-hidden="true" />
           Download
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setImporting(true)}
-          className="max-md:hidden"
-        >
-          <Upload aria-hidden="true" />
-          Upload
-        </Button>
-        <Button size="sm" onClick={() => setAdding(true)}>
-          <Plus aria-hidden="true" />
-          Add a part
-        </Button>
+        {edits && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setImporting(true)}
+              className="max-md:hidden"
+            >
+              <Upload aria-hidden="true" />
+              Upload
+            </Button>
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <Plus aria-hidden="true" />
+              Add a part
+            </Button>
+          </>
+        )}
       </PageBar>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2.5 lg:px-4">
@@ -281,11 +286,7 @@ function Stock() {
             </Button>
           </div>
         ) : !parts ? (
-          <div role="status" aria-label="Loading parts" className="space-y-2 p-4">
-            {Array.from({ length: 10 }, (_, i) => (
-              <Skeleton key={i} className="h-11" />
-            ))}
-          </div>
+          <TableLoading label="Loading parts" photo />
         ) : rows.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
             <p className="font-medium">
@@ -305,7 +306,12 @@ function Stock() {
           <table className="w-full border-separate border-spacing-0">
             <thead>
               <tr>
-                <th className="sticky top-0 z-10 w-10 bg-card pl-3 max-sm:hidden shadow-[inset_0_-1px_0_var(--border)]">
+                <th
+                  className={cn(
+                    "sticky top-0 z-10 w-10 bg-card pl-3 shadow-[inset_0_-1px_0_var(--border)] max-sm:hidden",
+                    !edits && "hidden",
+                  )}
+                >
                   <Tick
                     label="Tick every part on this page"
                     checked={allTicked}
@@ -354,7 +360,7 @@ function Stock() {
                       (view.part === part.id || ticked.has(part.id)) && "[&>td]:bg-accent",
                     )}
                   >
-                    <td className="pr-0! max-sm:hidden">
+                    <td className={cn("pr-0! max-sm:hidden", !edits && "hidden")}>
                       <Tick
                         label={`Tick ${part.name}`}
                         checked={ticked.has(part.id)}
@@ -383,14 +389,23 @@ function Stock() {
                     <td className="hidden text-muted-foreground xl:table-cell">{part.location}</td>
                     <td>
                       <span className="flex items-center gap-2">
-                        <Cell
-                          key={part.stock_qty}
-                          label={`Stock of ${part.name}`}
-                          value={part.stock_qty}
-                          shown={String(part.stock_qty)}
-                          className="-ml-2"
-                          onSave={(stock_qty) => save(part, { stock_qty })}
-                        />
+                        {can("stock") ? (
+                          <Cell
+                            key={part.stock_qty}
+                            label={`Stock of ${part.name}`}
+                            value={part.stock_qty}
+                            shown={String(part.stock_qty)}
+                            className="-ml-2"
+                            onSave={(stock_qty) => save(part, { stock_qty })}
+                          />
+                        ) : (
+                          <span className="tabular-nums">{part.stock_qty}</span>
+                        )}
+                        {Boolean(part.held) && (
+                          <span className="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums">
+                            {part.held} kept
+                          </span>
+                        )}
                         <StockLevel
                           qty={part.stock_qty}
                           min={part.min_stock}
@@ -399,16 +414,20 @@ function Stock() {
                       </span>
                     </td>
                     <td className="text-right">
-                      <Cell
-                        key={part.price_paise}
-                        label={`Price of ${part.name} in rupees`}
-                        value={part.price_paise / 100}
-                        shown={rupees(part.price_paise)}
-                        decimals
-                        className="-mr-2 text-right"
-                        min={1}
-                        onSave={(price) => save(part, { price_paise: Math.round(price * 100) })}
-                      />
+                      {edits ? (
+                        <Cell
+                          key={part.price_paise}
+                          label={`Price of ${part.name} in rupees`}
+                          value={part.price_paise / 100}
+                          shown={rupees(part.price_paise)}
+                          decimals
+                          className="-mr-2 text-right"
+                          min={1}
+                          onSave={(price) => save(part, { price_paise: Math.round(price * 100) })}
+                        />
+                      ) : (
+                        <span className="tabular-nums">{rupees(part.price_paise)}</span>
+                      )}
                     </td>
                     <td className="hidden sm:table-cell">
                       <ChevronRight

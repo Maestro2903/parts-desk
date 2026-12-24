@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { ThemeProvider } from "next-themes";
+import { BrowserColour } from "@/components/BrowserColour";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
@@ -14,10 +15,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f2f4f3" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0d0c" },
-  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -31,7 +28,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body>
-        <ThemeProvider attribute="class" disableTransitionOnChange>
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="light"
+          enableSystem={false}
+          disableTransitionOnChange
+        >
+          <BrowserColour />
           <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
           <Toaster position="top-center" offset={{ top: 64 }} mobileOffset={{ top: 64 }} />
         </ThemeProvider>

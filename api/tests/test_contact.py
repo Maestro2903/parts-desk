@@ -30,7 +30,7 @@ def queue(client, status, search=""):
 
 @pytest.mark.parametrize("typed, kept", [
     ("98765 43210", "+919876543210"), ("098765-43210", "+919876543210"),
-    ("+91 98765 43210", "+919876543210"), ("+971501234567", "+971501234567"), (" ", None)])
+    ("+91 98765 43210", "+919876543210"), ("+971501234567", "+971501234567")])
 def test_a_web_customer_can_leave_a_number(client, chat, order_of, typed, kept):
     chat.send("activa horn 1")
     r = client.post("/api/chat/phone", json={"phone": typed}, headers=chat.headers)
@@ -38,10 +38,23 @@ def test_a_web_customer_can_leave_a_number(client, chat, order_of, typed, kept):
     assert order_of(chat)[0]["customer_phone"] == kept
 
 
-@pytest.mark.parametrize("typed", ["12345", "call me", "+0123456789", "98765432101"])
+@pytest.mark.parametrize("typed", [" ", "12345", "call me", "+0123456789", "98765432101"])
 def test_a_wrong_number_is_refused(client, chat, typed):
     r = client.post("/api/chat/phone", json={"phone": typed}, headers=chat.headers)
     assert r.status_code == 409
+
+
+def test_nobody_orders_without_a_number(client, order_of):
+    headers = {"X-Chat-Session": client.post("/api/chat/session").json()["session"]}
+    body = {"id": str(uuid.uuid4()), "text": "activa horn 1"}
+    r = client.post("/api/chat/messages", json=body, headers=headers)
+    assert r.status_code == 409 and r.json()["code"] == "phone_needed"
+    assert client.post(f"/api/chat/media/{uuid.uuid4()}", content=b"x", headers=headers
+                       ).json()["code"] == "phone_needed"
+    client.post("/api/chat/phone", json={"phone": "98765 43210", "name": "Ravi"}, headers=headers)
+    slip = client.post("/api/chat/messages", json=body, headers=headers).json()["slip"]
+    [row] = queue(client, "awaiting_approval", str(slip["order_no"]))
+    assert row["customer_name"] == "Ravi"
 
 
 def test_a_whatsapp_customer_is_reached_on_their_own_number(client, desk):

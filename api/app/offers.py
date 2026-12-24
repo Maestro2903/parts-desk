@@ -12,6 +12,9 @@ from .orders import OrderError
 from .replies import T, rupees, say
 from .text import choice_number, normalise
 
+# Long enough to answer overnight. After that anyone can have the parts.
+HOLD_HOURS = 24
+
 ANSWERS = {"yes": "offer_yes", "wait": "offer_wait", "cancel": "offer_cancel"}
 # Only a message that is nothing but this is an answer. Anything longer goes to staff.
 WORDS = {
@@ -42,8 +45,8 @@ def draft(conn: Connection, order: dict, changes: list[dict], note: str = "") ->
         raise OrderError("This order changed since you opened it. Check it again.", "stale")
     ids = {x["part_id"] for x in order["lines"]} | {c["part_id"] for c in changes}
     parts = {p["id"]: p for p in conn.execute(
-        "SELECT id::text, name, price_paise, CASE WHEN active THEN stock_qty ELSE 0 END AS left "
-        "FROM parts WHERE id = ANY(%s::uuid[])", (list(ids),))}
+        "SELECT id::text, name, price_paise, free_stock(id, %s) AS left "
+        "FROM parts WHERE id = ANY(%s::uuid[])", (order["id"], list(ids)))}
     language, lines, news = order["language"], [], []
     left = {i: p["left"] for i, p in parts.items()}
     for line in order["lines"]:
@@ -81,7 +84,7 @@ def draft(conn: Connection, order: dict, changes: list[dict], note: str = "") ->
     if kept:
         offer = [say("offer_have", language), *rows, *extras,
                  say("total", language, total=rupees(total)), "", *([note, ""] if note else []),
-                 say("offer_ok", language)]
+                 say("offer_held", language, hours=HOLD_HOURS), say("offer_ok", language)]
     else:
         offer = [*([note, ""] if note else []), say("offer_ask_wait", language)]
     body = "\n".join([say("offer_short", language, no=order["order_no"]), *news, "", *offer,
@@ -90,13 +93,17 @@ def draft(conn: Connection, order: dict, changes: list[dict], note: str = "") ->
 
 
 def send(conn: Connection, order: dict, staff_id, changes: list[dict], note: str) -> dict:
+    # Two offers of the last piece wait for each other here, so only one of them gets it.
+    conn.execute("SELECT id FROM parts WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
+                 (list({x["part_id"] for x in order["lines"] if x["part_id"]}
+                       | {c["part_id"] for c in changes}),))
     made = draft(conn, order, changes, note)
     orders.close_offers(conn, order["id"])
     conn.execute("""
-        INSERT INTO offers (order_id, staff_id, lines, total_paise, options, body)
-        VALUES (%s, %s, %s, %s, %s, %s)""",
+        INSERT INTO offers (order_id, staff_id, lines, total_paise, options, body, held_until)
+        VALUES (%s, %s, %s, %s, %s, %s, now() + make_interval(hours => %s))""",
         (order["id"], staff_id, Jsonb(made["lines"]), made["total_paise"],
-         Jsonb(made["options"]), made["body"]))
+         Jsonb(made["options"]), made["body"], HOLD_HOURS))
     conn.execute("UPDATE orders SET version = version + 1, updated_at = now() WHERE id = %s",
                  (order["id"],))
     orders.log_event(conn, order["id"], f"staff:{staff_id}", "offered",
@@ -136,6 +143,8 @@ def settle(conn: Connection, order_id, answer: str, actor: str) -> bool:
         return False
     if answer == "yes" and not any(x["qty"] for x in offer["lines"]):
         raise OrderError("There is nothing in this offer to say yes to.")
+    conn.execute("SELECT id FROM parts WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
+                 ([x["part_id"] for x in offer["lines"]],))
     before = orders.snapshot(conn, order_id)
     conn.execute("UPDATE offers SET status = %s, answered_at = now() WHERE id = %s",
                  ("accepted" if answer == "yes" else "waiting", offer["id"]))
@@ -155,8 +164,13 @@ def settle(conn: Connection, order_id, answer: str, actor: str) -> bool:
                     {"q": line["qty"], "p": line["part_id"], "l": line["line_id"]})
         if orders.reprice(conn, order_id) != offer["total_paise"]:
             reasons.append(f"A price changed. They agreed to {rupees(offer['total_paise'])}")
-        if not all(x["stock_ok"] for x in orders.get_lines(conn, order_id)):
+        enough = all(x["stock_ok"] for x in orders.get_lines(conn, order_id))
+        if not enough:
             reasons.append("Stock changed again after they were asked")
+        # Keep the parts while staff approve, unless someone else has them by now.
+        conn.execute("UPDATE offers SET held_until = CASE WHEN %s "
+                     "THEN now() + make_interval(hours => %s) END WHERE id = %s",
+                     (enough, HOLD_HOURS, offer["id"]))
     orders.recheck(conn, order_id, reasons)
     orders.log_event(conn, order_id, actor, "offer_yes" if answer == "yes" else "offer_wait",
                      before, orders.snapshot(conn, order_id))

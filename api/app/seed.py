@@ -132,7 +132,8 @@ STAFF_EMAIL = "demo.staff@example.com"
 def seed(conn: Connection) -> int:
     """Insert missing rows only, so restarting never resets live stock."""
     conn.execute(
-        "INSERT INTO staff (name, email, role) VALUES ('Demo Staff', %s, 'owner') "
+        "INSERT INTO staff (name, email, role, login) "
+        "VALUES ('Demo Staff', %s, 'owner', 'owner') "
         "ON CONFLICT (email) DO NOTHING", (STAFF_EMAIL,))
     added = 0
     for p in catalogue():

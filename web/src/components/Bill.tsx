@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { rupees, type PayState, type Slip } from "@/lib/api";
+import { owing, rupees, type PayState, type Slip } from "@/lib/api";
 
 const NOTE: Record<Slip["status"], string> = {
   collecting: "Waiting for your answer",
@@ -20,7 +20,7 @@ const PAID: Partial<Record<PayState, string>> = {
 /** To the page where the order is paid and its bill is kept. */
 export function BillLink({ slip }: { slip: Slip }) {
   if (!slip.token) return null;
-  const pay = slip.pay_state === "unpaid";
+  const pay = owing(slip.pay_state);
   return (
     <a
       href={`/bill/${slip.token}`}
@@ -33,7 +33,7 @@ export function BillLink({ slip }: { slip: Slip }) {
           : "shadow-control hover:bg-accent",
       )}
     >
-      {pay ? "Pay now" : "See the bill"}
+      {pay ? (slip.paid_paise ? `Pay ${rupees(slip.due_paise)}` : "Pay now") : "See the bill"}
     </a>
   );
 }
@@ -44,6 +44,7 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
   const parts = settled.reduce((sum, line) => sum + (line.line_total_paise ?? 0), 0);
   const total = Math.max(0, parts - slip.discount_paise) + slip.delivery_paise;
   const done = slip.status === "confirmed";
+  const left = `${rupees(slip.paid_paise)} paid, ${rupees(slip.due_paise)} left.`;
   return (
     <section aria-label={`Order ${slip.order_no}`} className="bill w-full max-w-sm">
       <div
@@ -105,8 +106,10 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
         <div className="mt-2.5 flex min-h-9 items-center justify-between gap-3">
           <p role="status" className={cn("text-[0.8125rem]", !done && "text-muted-foreground")}>
             {slip.ready && !slip.handed_over && slip.status === "confirmed"
-              ? `${slip.delivery_paise ? "On the way." : "Ready to collect."} ${slip.pay_state === "paid" ? "Paid." : "Not paid yet."}`
-              : ((slip.pay_state && PAID[slip.pay_state]) ?? NOTE[slip.status])}
+              ? `${slip.delivery_paise ? "On the way." : "Ready to collect."} ${slip.pay_state === "paid" ? "Paid." : slip.pay_state === "part" ? left : "Not paid yet."}`
+              : slip.pay_state === "part"
+                ? left
+                : ((slip.pay_state && PAID[slip.pay_state]) ?? NOTE[slip.status])}
           </p>
           {(done || slip.status === "rejected") && (
             <p

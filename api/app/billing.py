@@ -241,12 +241,35 @@ def find(conn: Connection, order_id, kind: str = "bill") -> dict | None:
                         "WHERE order_id = %s AND kind = %s", (order_id, kind)).fetchone()
 
 
+def _month(month: str) -> tuple[datetime, datetime]:
+    start = datetime.strptime(month, "%Y-%m").replace(tzinfo=IST)
+    return start, (start + timedelta(days=32)).replace(day=1)
+
+
+def saved(conn: Connection, search: str, kind: str, month: str, page: int, size: int) -> dict:
+    """Every bill and credit note ever made, newest first."""
+    start, end = _month(month) if month else (None, None)
+    rows = conn.execute("""
+        SELECT b.id::text, b.order_id::text, b.kind, b.number, b.total_paise, b.created_at,
+               o.order_no, b.data -> 'to' ->> 'name' AS customer_name, b.data,
+               count(*) OVER () AS found
+        FROM bills b JOIN orders o ON o.id = b.order_id
+        WHERE (%(k)s = 'all' OR b.kind = %(k)s)
+          AND (%(from)s::timestamptz IS NULL
+               OR (b.created_at >= %(from)s AND b.created_at < %(to)s))
+          AND (b.number ILIKE %(q)s OR o.order_no::text LIKE %(q)s
+               OR b.data -> 'to' ->> 'name' ILIKE %(q)s OR b.data -> 'to' ->> 'phone' LIKE %(q)s)
+        ORDER BY b.created_at DESC, b.number DESC LIMIT %(n)s OFFSET %(skip)s""",
+        {"k": kind, "from": start, "to": end, "q": search, "n": size,
+         "skip": (page - 1) * size}).fetchall()
+    return {"bills": rows, "total": rows[0]["found"] if rows else 0}
+
+
 def register(conn: Connection, month: str) -> str:
     """Every bill of one month as a spreadsheet, a line for each GST rate on it.
 
     Credit notes are minus amounts, so each column adds up to what the shop kept."""
-    start = datetime.strptime(month, "%Y-%m").replace(tzinfo=IST)
-    end = (start + timedelta(days=32)).replace(day=1)
+    start, end = _month(month)
     out = io.StringIO()
     write = csv.writer(out)
     write.writerow(["Date", "Number", "Type", "Against", "Order", "Customer", "Customer GSTIN",

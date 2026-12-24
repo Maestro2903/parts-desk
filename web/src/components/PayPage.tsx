@@ -3,13 +3,14 @@
 import { Check, Download, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { BillPaper, day } from "@/components/BillPaper";
+import { BillLoading } from "@/components/Loading";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   ApiError,
   checkPayment,
   loadPayPage,
   logoUrl,
+  owing,
   rupees,
   sayPaid,
   startPayment,
@@ -57,7 +58,7 @@ export function PayPage({ token }: { token: string }) {
           const found = await checkPayment(token);
           if (stop) return;
           setPage(found);
-          if (found.pay_state !== "unpaid") break;
+          if (!owing(found.pay_state)) break;
         } catch (failed) {
           if (turn === 5) setProblem(says(failed));
         }
@@ -100,16 +101,18 @@ export function PayPage({ token }: { token: string }) {
     );
   }
   if (!page) {
-    return (
-      <main className="mx-auto max-w-xl space-y-4 px-4 py-10" role="status" aria-label="Loading">
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-64" />
-      </main>
-    );
+    return <BillLoading />;
   }
 
-  const unpaid = page.pay_state === "unpaid";
-  const status = page.paid ? `Paid ${HOW[page.paid.method]}` : unpaid ? "Due" : undefined;
+  const unpaid = owing(page.pay_state);
+  const part = page.pay_state === "part";
+  const status = page.paid
+    ? `Paid ${HOW[page.paid.method]}`
+    : unpaid
+      ? part
+        ? `${rupees(page.due_paise)} due`
+        : "Due"
+      : undefined;
   return (
     <main className="scrollbar-thin h-dvh overflow-y-auto">
       <div className="mx-auto max-w-xl space-y-5 px-4 py-6 sm:py-10">
@@ -143,7 +146,7 @@ export function PayPage({ token }: { token: string }) {
           ) : (
             <>
               <h1 className="text-3xl font-semibold tracking-tight tabular-nums">
-                {rupees(page.total_paise)}
+                {rupees(unpaid ? page.due_paise : page.total_paise)}
               </h1>
               <p className="mt-1 text-muted-foreground">
                 {page.status === "cancelled"
@@ -163,7 +166,9 @@ export function PayPage({ token }: { token: string }) {
                     ? `Paid ${HOW[page.paid.method]} on ${day(page.paid.at)}. Thank you.`
                     : page.says_paid
                       ? "You told the shop you've paid. They will check and send your bill."
-                      : "To pay"}
+                      : part
+                        ? `Left to pay. You have paid ${rupees(page.paid_paise)} of ${rupees(page.total_paise)}.`
+                        : "To pay"}
               </p>
             </>
           )}

@@ -1,18 +1,5 @@
-import {
-  Bell,
-  ChartNoAxesColumn,
-  Inbox,
-  LogOut,
-  MessageCircle,
-  Moon,
-  Package,
-  PanelLeft,
-  ReceiptText,
-  UserRoundCog,
-  Users,
-  Wallet,
-} from "lucide-react";
-import { toggleSidebar } from "@/components/AppShell";
+import { LogOut, Moon, PanelLeft, UserRound } from "lucide-react";
+import { toggleSidebar, type NavItem } from "@/components/AppShell";
 import { useTheme } from "next-themes";
 import { CATEGORIES } from "@/components/categories";
 import {
@@ -29,8 +16,7 @@ import { rupees, type Part } from "@/lib/api";
 export function CommandMenu(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Shows the pages only the owner can open. */
-  owner: boolean;
+  pages: NavItem[];
   parts: Part[];
   onLeave: () => void;
   go: (href: string) => void;
@@ -40,21 +26,7 @@ export function CommandMenu(props: {
     props.onOpenChange(false);
     action();
   };
-  const pages = [
-    { label: "Orders", icon: Inbox, href: "/shop" },
-    { label: "Overview", icon: ChartNoAxesColumn, href: "/shop/overview" },
-    { label: "Stock", icon: Package, href: "/shop/stock" },
-    { label: "Payments", icon: Wallet, href: "/shop/payments" },
-    { label: "Customers", icon: Users, href: "/shop/customers" },
-    ...(props.owner
-      ? [
-          { label: "Bill setup", icon: ReceiptText, href: "/shop/billing" },
-          { label: "Team", icon: UserRoundCog, href: "/shop/team" },
-        ]
-      : []),
-    { label: "Alerts", icon: Bell, href: "/shop/alerts" },
-    { label: "WhatsApp", icon: MessageCircle, href: "/shop/whatsapp" },
-  ];
+  const pages = [...props.pages, { label: "Your account", icon: UserRound, href: "/shop/account" }];
   return (
     <CommandDialog
       open={props.open}

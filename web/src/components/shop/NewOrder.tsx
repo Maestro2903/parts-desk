@@ -11,6 +11,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import {
+  free,
+  inStock,
   loadCustomers,
   rupees,
   takeOrder,
@@ -82,6 +84,7 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
         event.preventDefault();
         if (busy) return;
         if (!known && name.trim().length < 2) return setError("Enter the customer's name.");
+        if (!known?.phone && digits.length < 10) return setError("Enter a phone number.");
         if (!lines.length) return setError("Add at least one part.");
         if (lines.some((line) => !Number(line.qty))) return setError("Enter how many of each.");
         id.current ??= crypto.randomUUID();
@@ -93,7 +96,7 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
               id: id.current,
               customer_id: known?.id ?? null,
               name: name.trim(),
-              phone: known ? "" : phone,
+              phone: known?.phone ? "" : phone,
               lines: lines.map((line) => ({ part_id: line.part.id, qty: Number(line.qty) })),
             }),
           );
@@ -106,17 +109,24 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
       <div className="scrollbar-thin min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
         <section aria-label="Customer">
           {known ? (
-            <div className="flex items-center gap-3 rounded-lg bg-muted py-2 pr-2 pl-3.5">
-              <p className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{known.name}</span>
-                <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
-                  {known.phone ?? "No phone number"}
-                </span>
-              </p>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setKnown(null)}>
-                Change
-              </Button>
-            </div>
+            <>
+              <div className="flex items-center gap-3 rounded-lg bg-muted py-2 pr-2 pl-3.5">
+                <p className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{known.name}</span>
+                  <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
+                    {known.phone ?? "No phone number"}
+                  </span>
+                </p>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setKnown(null)}>
+                  Change
+                </Button>
+              </div>
+              {!known.phone && (
+                <div className="mt-4">
+                  <Phone value={phone} onChange={setPhone} />
+                </div>
+              )}
+            </>
           ) : (
             <>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -130,18 +140,7 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
                     className={field}
                   />
                 </label>
-                <label className="grid gap-1.5 font-medium">
-                  Phone
-                  <input
-                    value={phone}
-                    maxLength={30}
-                    inputMode="tel"
-                    autoComplete="off"
-                    placeholder="Optional"
-                    onChange={(event) => setPhone(event.target.value)}
-                    className={field}
-                  />
-                </label>
+                <Phone value={phone} onChange={setPhone} />
               </div>
               {matches.length > 0 && (
                 <div className="mt-3">
@@ -171,7 +170,7 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
         <section aria-label="Parts" className="rounded-xl shadow-card">
           <ul>
             {lines.map((line, index) => {
-              const short = Number(line.qty) > (line.part.stock_qty ?? 0);
+              const short = Number(line.qty) > free(line.part);
               return (
                 <li
                   key={line.part.id}
@@ -186,7 +185,7 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
                           : "text-[0.8125rem] text-muted-foreground tabular-nums"
                       }
                     >
-                      {rupees(line.part.price_paise)} each, {line.part.stock_qty ?? 0} in stock
+                      {rupees(line.part.price_paise)} each, {inStock(line.part)}
                     </p>
                   </div>
                   <input
@@ -236,5 +235,22 @@ function Form({ parts, onMade }: { parts: Part[]; onMade: (order: ShopOrder) => 
         </Button>
       </footer>
     </form>
+  );
+}
+
+function Phone({ value, onChange }: { value: string; onChange: (phone: string) => void }) {
+  return (
+    <label className="grid gap-1.5 font-medium">
+      Phone
+      <input
+        value={value}
+        required
+        maxLength={30}
+        inputMode="tel"
+        autoComplete="off"
+        onChange={(event) => onChange(event.target.value)}
+        className={field}
+      />
+    </label>
   );
 }

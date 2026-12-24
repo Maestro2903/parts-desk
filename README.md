@@ -49,8 +49,10 @@ Every other address is the staff side:
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
   names customers use for it, and a history of every sale, delivery and change.
 - `/shop/payments` lists what is still to collect, what was paid and what must go back.
+- `/shop/bills` keeps every bill and credit note, to search, open or save as a PDF, with a monthly spreadsheet.
 - `/shop/billing` has the logo and details on the bills, GST, the UPI ID and the Razorpay setup, with a live preview.
-- `/shop/team` is where the owner gives each person their own password, or turns it off.
+- `/shop/team` is where the owner gives each person a login ID, a password and a role, or turns them off.
+- `/shop/account` is where people change their own password.
 - `/shop/customers` lists who has ordered, how often and how much.
 - `/shop/whatsapp` shows whether WhatsApp is connected, and how to connect it.
 
@@ -68,10 +70,23 @@ customers.
 
 The shop pages share one frame (`web/src/components/AppShell.tsx`), so the sidebar stays put between them.
 
-The owner signs in with `STAFF_API_TOKEN` and gives everyone else their own password on the Team page, so an order's history
-shows who did what. Staff can do everything except open Team and Bill setup. Passwords are stored only as a keyed hash made
-with `PROXY_SECRET`, so changing that secret means giving out new ones. The backend checks the password on every staff
-request, so the split between the two addresses is not what keeps orders private. Ten wrong passwords from one connection block it for 15 minutes. Demo stock refills a day after it was last sold, back to the last count
+Everyone signs in with a login ID and a password. The owner's ID is `owner` until they change it, and `STAFF_API_TOKEN` always
+works as the owner's password, so a forgotten one can't lock the shop out. Roles decide the rest:
+
+| | Owner | Manager | Counter | Stockroom |
+| --- | --- | --- | --- | --- |
+| Take, change and approve orders, write to customers | yes | yes | yes | |
+| Take payments, make and open the list of bills | yes | yes | yes | |
+| Pack and hand over | yes | yes | yes | yes |
+| Count stock | yes | yes | | yes |
+| Discounts, cancelling and refunds | yes | yes | | |
+| Add parts, change prices, see costs | yes | yes | | |
+| Overview, WhatsApp and the monthly spreadsheet | yes | yes | | |
+| Team and Bill setup | yes | | | |
+
+The backend checks the role on every request, so hiding a button is not what protects anything, and a new role counts at once.
+Passwords are stored as salted scrypt hashes. Signing in gives the browser a random key that lasts 7 days and ends on
+signing out, on a new password or when the person is turned off. Ten wrong passwords from one connection block it for 15 minutes. Demo stock refills a day after it was last sold, back to the last count
 staff set.
 
 The overview starts with 84 made-up past orders. Set `SAMPLE_HISTORY=false` before the first start to leave them out.
@@ -128,8 +143,8 @@ worse from a real customer beside a road. Both models that ran are from ElevenLa
 
 ## Reaching the customer
 
-- **Phone number.** WhatsApp customers are reached on their own number. Web chat customers can leave one, change it or remove
-  it. Staff see it on the order, with buttons to call or open WhatsApp.
+- **Phone number.** WhatsApp customers are reached on their own number. Web chat customers give
+  one before their first message and can change it later, and an order taken in person needs one too. Staff see it on the order, with buttons to call or open WhatsApp.
 - **Writing to them.** Staff can write under an order's messages, or pick a ready-made question in the customer's language.
   The customer's next message goes to staff as the answer and never changes the order. Later messages are read as orders again.
 - **Orders in person.** "New order" on the Orders page is for someone who calls or walks in. It goes through the same
@@ -183,7 +198,9 @@ When stock is short:
 - A yes only changes the draft, and staff approve it as usual. They are warned if the stock or a price moved meanwhile.
 - If nothing is left, the customer is only asked whether to wait. An alert appears when stock is back for an order that waits.
 - With no answer after 30 minutes there is an alert. Staff can ask again, or record what they heard on the phone.
-- Changing, approving or declining the order closes the question, so a late tap does nothing. Offered parts are not held back.
+- Changing, approving or declining the order closes the question, so a late tap does nothing.
+- Offered parts are kept for that customer for 24 hours, and for 24 more once they say yes. Meanwhile nobody else's order can
+  use them, and the public list counts them as gone. They are let go when the time is up, or when the order is changed or closed.
 
 Discount and delivery:
 
@@ -242,7 +259,7 @@ cd web && pnpm check && pnpm build
 ```
 
 The whole API can also be tested with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):
-107 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
+131 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
 
 ```sh
 npm install -g postman-cli
@@ -265,7 +282,6 @@ Postman. The collection in `api/tests/postman/` can also be opened in the Postma
 
 - Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
 - "Both mirrors" is treated as unclear and asked about.
-- Razorpay has only been tested with a stand-in. Part payments aren't supported.
-- Staff can't change their own password. The owner makes a new one for them.
+- Razorpay has only been tested with a stand-in. Staff record part payments; a payment link always asks for everything that is left.
 - Tamil and Hindi replies need a check by a native speaker.
 - The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

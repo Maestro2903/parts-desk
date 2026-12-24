@@ -33,6 +33,7 @@
   --thread: #f6f8f7;
   --doodle: #dfe6e3;
   --sent: #d6f0e3;
+  --bone: #e6eae8;
   /* The bill: white while it waits, the yellow copy once confirmed */
   --paper: #fff0a8;
   --rule: #d9c25a;
@@ -46,38 +47,40 @@
     0 0 0 1px var(--edge), 0 4px 8px rgb(18 28 24 / 0.06), 0 12px 32px rgb(18 28 24 / 0.12);
 }
 
+/* Plain greys with no tint, a step lighter for each layer, as in code editors and dev tools. */
 .dark {
   color-scheme: dark;
-  --canvas: #0b0d0c;
-  --background: #141716;
-  --foreground: #eceeed;
-  --card: #141716;
-  --card-foreground: #eceeed;
-  --popover: #1b1f1d;
-  --popover-foreground: #eceeed;
-  --primary: #eceeed;
-  --primary-foreground: #141716;
-  --secondary: #202422;
-  --secondary-foreground: #eceeed;
-  --muted: #1e2220;
-  --muted-foreground: #9ba49f;
-  --accent: #212624;
-  --accent-foreground: #eceeed;
-  --destructive: #ff8f85;
-  --border: #262b29;
-  --input: #3a413e;
-  --ring: #5bc9a3;
-  --brand: #5bc9a3;
-  --look: #f2b562;
-  --look-soft: #2c2214;
-  --thread: #101312;
-  --doodle: #1b201e;
-  --sent: #164235;
+  --canvas: #0a0a0a;
+  --background: #121212;
+  --foreground: #ededed;
+  --card: #121212;
+  --card-foreground: #ededed;
+  --popover: #1a1a1a;
+  --popover-foreground: #ededed;
+  --primary: #ededed;
+  --primary-foreground: #0a0a0a;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #ededed;
+  --muted: #1c1c1c;
+  --muted-foreground: #a1a1a1;
+  --accent: #212121;
+  --accent-foreground: #ededed;
+  --destructive: #ff8078;
+  --border: #272727;
+  --input: #3d3d3d;
+  --ring: #52a8ff;
+  --brand: #4cc38a;
+  --look: #f2b04d;
+  --look-soft: #291f0f;
+  --thread: #0d0d0d;
+  --doodle: #191919;
+  --sent: #123d2d;
+  --bone: #242424;
   --paper: #f3df8a;
-  --edge: rgb(255 255 255 / 0.1);
-  --lift-card: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 0.3);
-  --lift-control: 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.4);
-  --lift-flyout: 0 0 0 1px rgb(255 255 255 / 0.13), 0 12px 32px rgb(0 0 0 / 0.55);
+  --edge: rgb(255 255 255 / 0.09);
+  --lift-card: 0 0 0 1px var(--edge);
+  --lift-control: 0 0 0 1px rgb(255 255 255 / 0.13);
+  --lift-flyout: 0 0 0 1px rgb(255 255 255 / 0.12), 0 16px 40px rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
@@ -157,10 +160,10 @@
   background: linear-gradient(
       120deg,
       transparent 40%,
-      color-mix(in srgb, var(--card) 65%, transparent),
+      color-mix(in srgb, var(--card) 55%, transparent),
       transparent 60%
     )
-    var(--muted) 0 0 / 200% 100% fixed;
+    var(--bone) 0 0 / 200% 100% fixed;
 }
 
 @layer base {

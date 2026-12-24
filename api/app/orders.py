@@ -53,7 +53,7 @@ def reprice(conn: Connection, order_id) -> int:
     conn.execute("""
         UPDATE order_lines l SET
             unit_price_paise = p.price_paise,
-            stock_ok = p.active AND l.qty IS NOT NULL AND p.stock_qty >= (
+            stock_ok = p.active AND l.qty IS NOT NULL AND free_stock(p.id, l.order_id) >= (
                 SELECT coalesce(sum(qty), 0) FROM order_lines
                 WHERE order_id = l.order_id AND part_id = l.part_id)
         FROM parts p WHERE p.id = l.part_id AND l.order_id = %s""", (order_id,))
@@ -104,11 +104,14 @@ def flag(conn: Connection, order_id, reason: str) -> None:
 def get_lines(conn: Connection, order_id) -> list[dict]:
     return conn.execute("""
         SELECT l.id::text, l.position, l.raw_text, l.vehicle, l.part_id::text, p.sku,
-               p.name AS part_name, p.unit, p.stock_qty, l.qty, l.unit_price_paise,
+               p.name AS part_name, p.unit, l.qty, l.unit_price_paise,
+               -- What this order can use, and what is kept for others.
+               free_stock(p.id, o.id) AS stock_qty,
+               greatest(0, p.stock_qty - free_stock(p.id, o.id)) AS held,
                l.line_total_paise, l.match_method, l.match_score, l.candidates,
                -- Stock moves while an order waits, so look again until it is settled.
                CASE WHEN l.part_id IS NOT NULL AND o.status IN ('collecting', 'awaiting_approval')
-                    THEN p.active AND l.qty IS NOT NULL AND p.stock_qty >= (
+                    THEN p.active AND l.qty IS NOT NULL AND free_stock(p.id, o.id) >= (
                         SELECT coalesce(sum(x.qty), 0) FROM order_lines x
                         WHERE x.order_id = l.order_id AND x.part_id = l.part_id)
                     ELSE l.stock_ok END AS stock_ok
@@ -135,7 +138,10 @@ def get_order(conn: Connection, order_id) -> dict | None:
                 AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question,
                (SELECT to_jsonb(f) FROM (
                     SELECT status, body, lines, total_paise, created_at FROM offers
-                    WHERE order_id = o.id AND status IN ('open', 'waiting')) f) AS offer
+                    WHERE order_id = o.id AND status IN ('open', 'waiting')) f) AS offer,
+               (SELECT max(held_until) FROM offers WHERE order_id = o.id
+                AND o.status = 'awaiting_approval' AND status IN ('open', 'accepted')
+                AND held_until > now()) AS held_until
         FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",  # noqa: S608
         (order_id,)).fetchone()
     if not order:
@@ -151,7 +157,7 @@ def get_order(conn: Connection, order_id) -> dict | None:
 # Some line asks for more than the shelf has. `o` is the order.
 SHORT = """EXISTS (
     SELECT 1 FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = o.id
-    GROUP BY p.id HAVING sum(l.qty) > CASE WHEN p.active THEN p.stock_qty ELSE 0 END)"""
+    GROUP BY p.id HAVING sum(l.qty) > free_stock(p.id, o.id))"""
 
 
 # Staff have something to sort out. Stock may have come since the reasons were written.
@@ -161,9 +167,16 @@ LOOK = f"""(o.status = 'awaiting_approval' AND ({SHORT} OR (o.needs_person AND E
 BACK = f"""(o.status = 'awaiting_approval' AND NOT {SHORT} AND EXISTS (
     SELECT 1 FROM offers w WHERE w.order_id = o.id AND w.status = 'waiting'))"""  # noqa: S608
 
-# Approved, and no money kept for it yet. `o` is the order.
-UNPAID = """(o.status = 'confirmed' AND o.payable AND NOT EXISTS (
-    SELECT 1 FROM payments y WHERE y.order_id = o.id AND y.status = 'paid'))"""
+# Money received for the order and not returned. `o` is the order.
+RECEIVED = """(SELECT coalesce(sum(y.amount_paise), 0) FROM payments y
+    WHERE y.order_id = o.id AND y.status = 'paid')"""
+# Approved, with some or all of the money still to come.
+UNPAID = f"(o.status = 'confirmed' AND o.payable AND {RECEIVED} < o.total_paise)"
+# How much is still to come.
+DUE = f"(CASE WHEN {UNPAID} THEN o.total_paise - {RECEIVED} ELSE 0 END)"
+
+
+OWING = ("unpaid", "part")
 
 
 def money(conn: Connection, order: dict) -> dict:
@@ -177,12 +190,16 @@ def money(conn: Connection, order: dict) -> dict:
         "SELECT kind, number FROM bills WHERE order_id = %s", (order["id"],))}
     by = {s: [p for p in payments if p["status"] == s] for s in ("paid", "refunding", "refunded")}
     state = None
+    received = sum(p["amount_paise"] for p in by["paid"])
     if order["status"] == "confirmed" and order["payable"]:
-        state = "paid" if by["paid"] else "unpaid"
+        state = ("paid" if received >= order["total_paise"] else "part" if received
+                 else "unpaid")
     elif order["status"] == "cancelled":
         state = ("refund_due" if by["paid"] else "refunding" if by["refunding"]
                  else "refunded" if by["refunded"] else None)
     return {"payments": [p for p in payments if p["status"] != "open"], "pay_state": state,
+            "paid_paise": received,
+            "due_paise": order["total_paise"] - received if state in OWING else 0,
             "bill_no": papers.get("bill"), "credit_no": papers.get("credit")}
 
 
@@ -203,7 +220,7 @@ def snapshot(conn: Connection, order_id) -> dict:
 def close_offers(conn: Connection, order_id, *status: str) -> None:
     """The order moved on, so a late answer to an old offer must not change it."""
     conn.execute("UPDATE offers SET status = 'closed' WHERE order_id = %s AND status = ANY(%s)",
-                 (order_id, list(status or ("open", "waiting"))))
+                 (order_id, list(status or ("open", "waiting", "accepted"))))
 
 
 def recheck(conn: Connection, order_id, more: list[str] | None = None) -> None:

@@ -2,6 +2,7 @@ import { cn } from "cn";
 import { FileText } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppShell";
 import { day } from "@/components/BillPaper";
 import { field } from "@/components/shop/PartForm";
 import { STATES } from "@/components/shop/states";
@@ -28,6 +29,7 @@ import {
   keepOrder,
   makeBill,
   markPaid,
+  owing,
   payPage,
   readyToCollect,
   rupees,
@@ -49,6 +51,7 @@ export const METHOD: Record<PayMethod, string> = {
 };
 const LOOK: Record<PayState, [string, string]> = {
   unpaid: ["Not paid", "bg-[#e29a1f]"],
+  part: ["Part paid", "bg-[#e29a1f]"],
   paid: ["Paid", "bg-[#17966c]"],
   refund_due: ["Money to return", "bg-[#d5453b]"],
   refunding: ["Refund on its way", "bg-[#3b82f6]"],
@@ -89,13 +92,19 @@ type Act = (change: (order: ShopOrder) => Promise<ShopOrder>) => void;
 /** Payment, handing over and the bill of one approved order. */
 export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCancel: () => void }) {
   const { order, busy, act } = props;
+  const { can } = useApp();
   const [taking, setTaking] = useState(false);
   const [detailing, setDetailing] = useState(false);
   if (!order.payable || (order.status === "cancelled" && !order.payments.length && !order.bill_no))
     return null;
   const confirmed = order.status === "confirmed";
   const paid = order.payments.filter((payment) => payment.status === "paid");
-  const returnable = !confirmed || paid.length > 1;
+  const due = owing(order.pay_state);
+  const taker = can("take_money");
+  // While the order stands, only a payment that was one too many can go back.
+  const over = order.paid_paise - order.total_paise;
+  const returnable = (payment: Payment) =>
+    can("refund") && payment.status === "paid" && (!confirmed || payment.amount_paise <= over);
   const news = order.news;
 
   return (
@@ -105,22 +114,26 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
           title="The customer asked to cancel"
           text={
             order.pay_state === "paid"
-              ? "They have already paid, so it's your decision."
-              : "They have the parts or a bill, so it's your decision."
+              ? "They have already paid, so it's the shop's decision."
+              : "They have the parts, a bill or paid some of it, so it's the shop's decision."
           }
         >
-          <Button size="sm" disabled={busy} onClick={props.onCancel}>
-            Cancel order
-          </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => act(keepOrder)}>
-            Keep the order
-          </Button>
+          {can("refund") && (
+            <Button size="sm" disabled={busy} onClick={props.onCancel}>
+              Cancel order
+            </Button>
+          )}
+          {can("sell") && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => act(keepOrder)}>
+              Keep the order
+            </Button>
+          )}
         </Notice>
       )}
-      {news === "says_paid" && order.pay_state === "unpaid" && (
+      {news === "says_paid" && due && taker && (
         <Notice
           title="The customer says they paid by UPI"
-          text={`Look for ${rupees(order.total_paise)} in your UPI app before you confirm it.`}
+          text={`Look for ${rupees(order.due_paise)} in your UPI app before you confirm it.`}
         >
           <Button size="sm" disabled={busy} onClick={() => act((now) => markPaid(now, "upi", ""))}>
             Money received
@@ -154,18 +167,22 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
                 payment={payment}
                 busy={busy}
                 onReturn={
-                  returnable && payment.status === "paid"
-                    ? () => act((now) => giveBack(now, payment.id))
-                    : null
+                  returnable(payment) ? () => act((now) => giveBack(now, payment.id)) : null
                 }
               />
             ))}
           </ul>
         )}
-        {order.pay_state === "unpaid" && (
+        {order.pay_state === "part" && (
+          <p className="flex justify-between gap-4 border-t px-4 py-3 font-medium tabular-nums sm:px-5">
+            <span>Left to pay</span>
+            <span>{rupees(order.due_paise)}</span>
+          </p>
+        )}
+        {due && taker && (
           <div className="flex flex-wrap gap-2 border-t px-4 py-3 sm:px-5">
             <Button size="sm" disabled={busy} onClick={() => setTaking(true)}>
-              Mark as paid
+              Take payment
             </Button>
             {order.can_write && (
               <Button
@@ -202,7 +219,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
                 : "Never handed over"}
             {order.bill_no ? `, bill ${order.bill_no}` : ""}
           </p>
-          {!order.bill_no && confirmed && (
+          {!order.bill_no && confirmed && taker && (
             <>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDetailing(true)}>
                 Bill details
@@ -214,21 +231,22 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
           )}
           {order.bill_no && (
             <Button size="sm" variant="outline" asChild>
-              <a href={billFile(order, "bill")} target="_blank" rel="noreferrer">
+              <a href={billFile(order.id, "bill")} target="_blank" rel="noreferrer">
                 <FileText aria-hidden="true" />
                 Open bill
               </a>
             </Button>
           )}
+          {order.bill_no && !due && taker && <ShareLink order={order} />}
           {order.credit_no && (
             <Button size="sm" variant="outline" asChild>
-              <a href={billFile(order, "credit")} target="_blank" rel="noreferrer">
+              <a href={billFile(order.id, "credit")} target="_blank" rel="noreferrer">
                 <FileText aria-hidden="true" />
                 Credit note
               </a>
             </Button>
           )}
-          {confirmed && !order.ready_at && !order.handed_over_at && (
+          {confirmed && can("pack") && !order.ready_at && !order.handed_over_at && (
             <Button
               size="sm"
               variant="outline"
@@ -250,7 +268,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
               {order.delivery_paise ? "Out for delivery" : "Ready to collect"}
             </Button>
           )}
-          {confirmed && !order.handed_over_at && (
+          {confirmed && can("pack") && !order.handed_over_at && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => act(handOver)}>
               Hand over
             </Button>
@@ -261,18 +279,17 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
       <Dialog open={taking} onOpenChange={setTaking}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg">
-              How did they pay {rupees(order.total_paise)}?
-            </DialogTitle>
+            <DialogTitle className="text-lg">Take payment</DialogTitle>
             <DialogDescription>
-              Do this once you have the money. The customer gets their bill, and any open payment
-              link stops working.
+              Do this once you have the money. {rupees(order.due_paise)} is left to pay. For part of
+              it, change the amount and take the rest later.
             </DialogDescription>
           </DialogHeader>
           <Take
-            onTake={(method, note) => {
+            due={order.due_paise}
+            onTake={(method, note, amount) => {
               setTaking(false);
-              act((now) => markPaid(now, method, note));
+              act((now) => markPaid(now, method, note, amount));
             }}
           />
         </DialogContent>
@@ -303,7 +320,9 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
 /** For customers the app can't write to: staff send the page from their own phone. */
 function ShareLink({ order }: { order: ShopOrder }) {
   const link = payPage(order);
-  const text = `Order #${order.order_no}, ${rupees(order.total_paise)}: ${link}`;
+  const text = owing(order.pay_state)
+    ? `Order #${order.order_no}, ${rupees(order.due_paise)} to pay: ${link}`
+    : `Bill ${order.bill_no} for order #${order.order_no}: ${link}`;
   return (
     <>
       <Button
@@ -316,7 +335,7 @@ function ShareLink({ order }: { order: ShopOrder }) {
           )
         }
       >
-        Copy link
+        {owing(order.pay_state) ? "Copy link" : "Copy bill link"}
       </Button>
       {!order.can_write && order.customer_phone && (
         <Button size="sm" variant="outline" asChild>
@@ -393,10 +412,52 @@ function Paid(props: { payment: Payment; busy: boolean; onReturn: (() => void) |
   );
 }
 
-function Take({ onTake }: { onTake: (method: PayMethod, note: string) => void }) {
+function Take(props: {
+  due: number;
+  onTake: (method: PayMethod, note: string, amount: number) => void;
+}) {
+  const { due } = props;
+  const [text, setText] = useState(String(due / 100));
   const [note, setNote] = useState("");
+  const amount = Math.round(Number(text) * 100);
+  const wrong = !amount
+    ? "Enter how much you got."
+    : amount > due
+      ? `Only ${rupees(due)} is left to pay.`
+      : null;
   return (
     <div className="space-y-4">
+      <label className="grid gap-1.5 font-medium">
+        Amount
+        <span className="flex h-12 items-center rounded-lg bg-muted px-3.5 text-lg focus-within:bg-card focus-within:ring-2 focus-within:ring-ring">
+          ₹
+          <input
+            inputMode="decimal"
+            value={text}
+            aria-invalid={wrong !== null}
+            aria-describedby="take-left"
+            onFocus={(event) => event.target.select()}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (/^\d{0,8}(\.\d{0,2})?$/.test(next)) setText(next);
+            }}
+            className="min-w-0 flex-1 bg-transparent pl-1.5 font-semibold tabular-nums outline-none"
+          />
+        </span>
+        <span
+          id="take-left"
+          role="status"
+          className={cn(
+            "min-h-5 text-[0.8125rem] font-normal text-muted-foreground",
+            wrong && "text-destructive",
+          )}
+        >
+          {wrong ??
+            (amount < due
+              ? `${rupees(due - amount)} will be left to pay.`
+              : "This pays it off, and the bill is made.")}
+        </span>
+      </label>
       <label className="grid gap-1.5 font-medium">
         Note
         <input
@@ -407,17 +468,21 @@ function Take({ onTake }: { onTake: (method: PayMethod, note: string) => void })
           className={field}
         />
       </label>
-      <div className="grid grid-cols-2 gap-2">
-        {(["cash", "upi", "card", "bank"] as const).map((method) => (
-          <Button
-            key={method}
-            variant="outline"
-            className="h-11"
-            onClick={() => onTake(method, note.trim())}
-          >
-            {METHOD[method]}
-          </Button>
-        ))}
+      <div>
+        <p className="mb-1.5 font-medium">How did they pay?</p>
+        <div className="grid grid-cols-2 gap-2">
+          {(["cash", "upi", "card", "bank"] as const).map((method) => (
+            <Button
+              key={method}
+              variant="outline"
+              className="h-11"
+              disabled={wrong !== null}
+              onClick={() => props.onTake(method, note.trim(), amount)}
+            >
+              {METHOD[method]}
+            </Button>
+          ))}
+        </div>
       </div>
     </div>
   );

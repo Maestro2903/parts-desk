@@ -84,6 +84,10 @@ T = {
         "en": "We received {total} for order #{no}. Thank you.",
         "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. நன்றி.",
         "hi": "ऑर्डर #{no} के लिए {total} मिल गए। धन्यवाद।"},
+    "paid_part": {
+        "en": "We received {total} for order #{no}. {left} is left to pay.",
+        "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. இன்னும் {left} செலுத்த வேண்டும்.",
+        "hi": "ऑर्डर #{no} के लिए {total} मिल गए। {left} बाकी है।"},
     "bill": {"en": "Your bill: {link}", "ta": "உங்கள் பில்: {link}", "hi": "आपका बिल: {link}"},
     "discount": {"en": "Discount: -{total}", "ta": "தள்ளுபடி: -{total}", "hi": "छूट: -{total}"},
     "delivery": {"en": "Delivery: {total}", "ta": "டெலிவரி: {total}", "hi": "डिलीवरी: {total}"},
@@ -108,6 +112,10 @@ T = {
         "hi": "{old}: स्टॉक कम है। उसकी जगह {new} दे सकते हैं।"},
     "offer_have": {
         "en": "We can give you:", "ta": "நாங்கள் தரக்கூடியது:", "hi": "हम यह दे सकते हैं:"},
+    "offer_held": {
+        "en": "We are keeping these for you for {hours} hours.",
+        "ta": "இவற்றை {hours} மணி நேரம் உங்களுக்காக எடுத்து வைத்திருப்போம்.",
+        "hi": "ये हम आपके लिए {hours} घंटे रखेंगे।"},
     "offer_ok": {"en": "Is this okay?", "ta": "இது சரியா?", "hi": "क्या यह ठीक है?"},
     "offer_ask_wait": {
         "en": "Do you want to wait until it is back?",

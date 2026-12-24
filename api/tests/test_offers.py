@@ -265,3 +265,58 @@ def test_choices_fit_whatsapp_and_can_be_read_back(key, language):
     text = T[key][language].format(no=123456)
     assert len(text) <= 24
     assert offers.tapped(text) == (key.removeprefix("offer_"), 123456)
+
+
+def draft_for(client, order_of, text):
+    other = Chat(client)
+    other.send(text)
+    return read(client, order_of(other)[-1])
+
+
+def test_offered_parts_are_kept_for_that_customer(client, chat, short, db, order_of):
+    horn = short["lines"][0]
+    sent = post(client, short, "offer")
+    assert sent["held_until"] and "keeping these for you for 24 hours" in sent["offer"]["body"]
+    other = draft_for(client, order_of, "activa horn 1")
+    assert other["lines"][0]["held"] == 1 and not other["lines"][0]["stock_ok"]
+    assert "enough stock" in post(client, other, "approve", 409)["detail"]
+    parts = client.get("/api/parts").json()["parts"]
+    assert next(p for p in parts if p["id"] == horn["part_id"])["stock_qty"] == 0
+    # Saying yes keeps them until staff approve.
+    chat.send("yes")
+    assert "enough stock" in post(client, other, "approve", 409)["detail"]
+    now = read(client, short)
+    assert now["held_until"]
+    post(client, now, "approve")
+    assert shelf(db, horn) == 0
+
+
+@pytest.mark.parametrize("end", ["wait", "reject", "stop", "time", "edit"])
+def test_kept_parts_are_let_go(client, chat, short, db, order_of, end):
+    post(client, short, "offer")
+    now = read(client, short)
+    if end == "wait":
+        chat.send(chat.messages()[-1]["options"][1])
+    elif end == "reject":
+        post(client, now, "reject", reason="No")
+    elif end == "stop":
+        post(client, now, "offer/answer", answer="stop")
+    elif end == "time":
+        db.execute("UPDATE offers SET held_until = now() WHERE order_id = %s", (short["id"],))
+    else:
+        client.put(f"/api/staff/orders/{now['id']}/lines", headers=STAFF, json={
+            "version": now["version"], "lines": [
+                {"line_id": x["id"], "part_id": x["part_id"], "qty": x["qty"]}
+                for x in now["lines"]]})
+    post(client, draft_for(client, order_of, "activa horn 1"), "approve")
+
+
+def test_a_late_yes_does_not_take_parts_kept_for_someone_else(client, chat, short, db, order_of):
+    post(client, short, "offer")
+    db.execute("UPDATE offers SET held_until = now() WHERE order_id = %s", (short["id"],))
+    other = draft_for(client, order_of, "activa horn 2")
+    post(client, other, "offer")  # the only horn is now kept for them
+    chat.send("yes")
+    late = read(client, short)
+    assert not late["held_until"] and any("Stock changed" in n for n in late["notes"])
+    assert read(client, other)["held_until"]

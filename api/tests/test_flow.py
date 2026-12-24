@@ -271,6 +271,8 @@ def test_a_customer_cannot_reach_anything_on_the_shop_side(client, chat, order_o
                                  customer_id=order["customer_id"], kind="bill", month="2026-12",
                                  person_id=part)
         for method in route.methods:
+            if path == "/api/staff/session":
+                continue  # signing in and out, which has its own tests
             r = client.request(method, path, headers=chat.headers, json={})
             assert r.status_code == 401, (method, path, r.status_code)
     [same] = order_of(chat)

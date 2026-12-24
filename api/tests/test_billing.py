@@ -618,3 +618,52 @@ def test_a_discount_that_became_too_large_stops_approval(client, chat, order_of,
         {"line_id": line["id"], "part_id": line["part_id"], "qty": 1}])
     assert less["total_paise"] == 0
     assert "discount" in act(client, less, "approve", {"version": less["version"]}, 409)["detail"]
+
+
+def test_part_payments_add_up_to_the_bill(client, chat, order, bank):
+    whole = order["total_paise"]
+    now = act(client, order, "paid", {"method": "cash", "amount_paise": 10000, "due_paise": whole})
+    assert now["pay_state"] == "part" and now["due_paise"] == whole - 10000
+    assert not now["bill_no"] and "left to pay" in last(chat)
+    # The same tap sent twice is recorded once.
+    act(client, order, "paid", {"method": "cash", "amount_paise": 10000, "due_paise": whole}, 409)
+    too_much = act(client, order, "paid", {"method": "upi", "amount_paise": whole}, 409)
+    assert "is left to pay" in too_much["detail"]
+    assert page(client, order)["due_paise"] == whole - 10000 and not page(client, order)["paid"]
+    # The rest comes online, for exactly what is left.
+    page(client, order, "/pay")
+    [link] = bank.links.values()
+    assert link["amount"] == whole - 10000
+    pay_online(client, bank, order)
+    done = client.get(f"/api/staff/orders/{order['id']}", headers=STAFF).json()["order"]
+    assert done["pay_state"] == "paid" and done["due_paise"] == 0 and done["bill_no"]
+    assert done["news"] != "paid_twice" and len(done["payments"]) == 2
+
+
+def test_a_part_paid_order_shows_what_is_left_everywhere(client, chat, order, bank):
+    left = order["total_paise"] - 5000
+    act(client, order, "paid", {"method": "upi", "amount_paise": 5000})
+    row = client.get(f"/api/staff/payments?search={order['order_no']}",
+                     headers=STAFF).json()["orders"][0]
+    assert row["state"] == "part" and row["due_paise"] == left
+    [who] = client.get(f"/api/staff/customers?owes=true&search={order['customer_phone'][3:]}",
+                       headers=STAFF).json()["customers"]
+    assert who["owes_paise"] == left and who["spent_paise"] == 5000
+    # One of two payments can't go back while the order stands. Cancelling returns it all.
+    paid = client.get(f"/api/staff/orders/{order['id']}", headers=STAFF).json()["order"]
+    act(client, order, "refund", {"payment_id": paid["payments"][0]["id"]}, 409)
+    gone = act(client, order, "cancel", {"version": paid["version"], "reason": "Changed mind"})
+    assert gone["pay_state"] == "refund_due" and gone["due_paise"] == 0
+
+
+def test_every_bill_is_saved_and_can_be_found(client, order, bank):
+    done = act(client, order, "paid", {"method": "cash"})
+    def find(**query):
+        r = client.get("/api/staff/bills", headers=STAFF, params=query)
+        assert r.status_code == 200, r.text
+        return [b["number"] for b in r.json()["bills"]]
+    month = datetime.now(billing.IST).strftime("%Y-%m")
+    for query in ({"search": done["bill_no"]}, {"search": str(order["order_no"])},
+                  {"search": order["customer_phone"], "month": month, "kind": "bill"}):
+        assert find(**query) == [done["bill_no"]], query
+    assert done["bill_no"] not in find(month="2020-01") + find(kind="credit")

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SearchBox } from "@/components/Catalogue";
+import { QueueLoading, TableLoading } from "@/components/Loading";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { field } from "@/components/shop/PartForm";
@@ -16,7 +17,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   changeCustomer,
   loadCustomerOrders,
@@ -39,14 +39,6 @@ export function CustomersPage() {
     </div>
   );
 }
-
-const Loading = () => (
-  <div role="status" aria-label="Loading customers" className="space-y-2 p-4">
-    {Array.from({ length: 8 }, (_, i) => (
-      <Skeleton key={i} className="h-11" />
-    ))}
-  </div>
-);
 
 function List() {
   const [search, setSearch] = useState("");
@@ -102,7 +94,7 @@ function List() {
             </Button>
           </div>
         ) : !found ? (
-          <Loading />
+          <TableLoading label="Loading customers" />
         ) : found.customers.length === 0 ? (
           <p className="p-6 text-center font-medium">
             {search
@@ -269,10 +261,7 @@ function Orders(props: { customer: Customer; onChange: (now: Partial<Customer>) 
           The orders didn't load. Close this and try again.
         </p>
       ) : !orders ? (
-        <div role="status" aria-label="Loading orders" className="space-y-2 p-5">
-          <Skeleton className="h-14" />
-          <Skeleton className="h-14" />
-        </div>
+        <QueueLoading label="Loading orders" rows={3} />
       ) : (
         <ul className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3">
           {orders.map((order) => (
@@ -343,6 +332,7 @@ function Details(props: {
           Phone
           <input
             name="phone"
+            required
             inputMode="tel"
             maxLength={30}
             defaultValue={customer.phone ?? ""}

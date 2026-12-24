@@ -34,6 +34,8 @@ export type Slip = {
   /** Opens the payment page and the bill. Null until the shop approves. */
   token: string | null;
   pay_state: PayState | null;
+  paid_paise: number;
+  due_paise: number;
   bill_no: string | null;
   handed_over: boolean;
   ready: boolean;
@@ -41,7 +43,7 @@ export type Slip = {
   delivery_paise: number;
 };
 
-export type PayState = "unpaid" | "paid" | "refund_due" | "refunding" | "refunded";
+export type PayState = "unpaid" | "part" | "paid" | "refund_due" | "refunding" | "refunded";
 export type PayMethod = "online" | "cash" | "upi" | "card" | "bank";
 export type Payment = {
   id: string;
@@ -107,6 +109,8 @@ export type PayPage = {
   language: "en" | "ta" | "hi";
   pay_state: PayState | null;
   total_paise: number;
+  paid_paise: number;
+  due_paise: number;
   shop: { name: string; phone: string; logo: string | null };
   lines: { name: string; qty: number; total_paise: number }[];
   discount_paise: number;
@@ -149,6 +153,7 @@ export type LedgerRow = {
   order_no: number;
   customer_name: string;
   total_paise: number;
+  due_paise: number;
   approved_at: string;
   handed_over_at: string | null;
   method: PayMethod | null;
@@ -160,6 +165,20 @@ export type Ledger = {
   orders: LedgerRow[];
   total: number;
   totals: { unpaid: number; unpaid_paise: number; month_paise: number; refund_due: number };
+};
+
+/** Money is still owed on it. */
+export const owing = (state: PayState | null) => state === "unpaid" || state === "part";
+
+export type SavedBill = {
+  id: string;
+  order_id: string;
+  order_no: number;
+  kind: "bill" | "credit";
+  number: string;
+  customer_name: string;
+  total_paise: number;
+  created_at: string;
 };
 
 export type Conversation = {
@@ -178,6 +197,8 @@ export type Part = {
   unit: string;
   price_paise: number;
   stock_qty: number;
+  /** Kept for customers who were offered them. Only sent to staff, who see the whole shelf. */
+  held?: number;
   min_stock: number;
   /** Changes with the photo. Null when there is none. */
   image: string | null;
@@ -212,6 +233,7 @@ export type QueueOrder = {
   ready: boolean;
   handed_over: boolean;
   unpaid: boolean;
+  part_paid: boolean;
   total_paise: number;
   created_at: string;
   items: string[] | null;
@@ -235,6 +257,8 @@ export type ShopLine = {
   part_name: string | null;
   unit: string | null;
   stock_qty: number | null;
+  /** Of those, kept for other customers. */
+  held: number | null;
   qty: number | null;
   unit_price_paise: number | null;
   line_total_paise: number | null;
@@ -268,6 +292,8 @@ export type ShopOrder = {
   /** Approved since payments were added, so it can be paid and billed. */
   payable: boolean;
   pay_state: PayState | null;
+  paid_paise: number;
+  due_paise: number;
   payments: Payment[];
   bill_no: string | null;
   credit_no: string | null;
@@ -279,6 +305,8 @@ export type ShopOrder = {
     total_paise: number;
     created_at: string;
   } | null;
+  /** The parts they were offered are kept until then. */
+  held_until: string | null;
   discount_paise: number;
   delivery_paise: number;
   ready_at: string | null;
@@ -323,8 +351,21 @@ export type OfferDraft = {
   options: string[];
   body: string;
 };
-export type Person = { id: string; name: string; active: boolean; last_seen: string | null };
-export type NewPassword = { name: string; password: string };
+export type Role = "owner" | "manager" | "counter" | "stock";
+export type Can =
+  "sell" | "pack" | "take_money" | "refund" | "stock" | "parts" | "reports" | "setup";
+export type Me = { name: string; login: string; role: Role; owner: boolean; can: Can[] };
+export type Person = {
+  id: string;
+  name: string;
+  login: string | null;
+  role: Exclude<Role, "owner">;
+  active: boolean;
+  last_seen: string | null;
+  /** False until they are given a password. */
+  ready: boolean;
+};
+export type NewPassword = { name: string; login: string; password: string };
 export type Range = 7 | 14 | 30;
 export type Summary = {
   totals: {
@@ -512,10 +553,10 @@ export const sendMedia = (after: number, id: string, file: Blob) =>
     body: file,
     headers: { "Content-Type": file.type },
   });
-export const savePhone = (after: number, phone: string) =>
+export const savePhone = (after: number, phone: string, name = "") =>
   talk(`phone?after=${after}`, {
     method: "POST",
-    body: JSON.stringify({ phone }),
+    body: JSON.stringify({ phone, name }),
   });
 export const cancelOwnOrder = (after: number, orderNo: number) =>
   talk(`orders/${orderNo}/cancel?after=${after}`, { method: "POST" });
@@ -529,7 +570,7 @@ const staff = async <T>(path: string, init: RequestInit): Promise<T> => {
   try {
     return await call<T>(`/api/staff/${path}`, init);
   } catch (error) {
-    // The password was changed or the sign-in ran out.
+    // The password was changed, the sign-in ran out, or the owner ended it.
     if (error instanceof ApiError && error.status === 401) {
       window.location.assign(
         `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
@@ -657,8 +698,14 @@ export const loadLedger = (show: string, search: string, page: number, size: num
   );
 const orderStep = (step: string) => (order: ShopOrder) =>
   shop<ShopOrder>(`orders/${order.id}/${step}`, "POST");
-export const markPaid = (order: ShopOrder, method: PayMethod, note: string) =>
-  shop<ShopOrder>(`orders/${order.id}/paid`, "POST", { method, note });
+/** Without an amount, everything that is left. Two people can't record the same money twice. */
+export const markPaid = (order: ShopOrder, method: PayMethod, note: string, amount?: number) =>
+  shop<ShopOrder>(`orders/${order.id}/paid`, "POST", {
+    method,
+    note,
+    amount_paise: amount,
+    due_paise: order.due_paise,
+  });
 export const sendPayLink = orderStep("remind");
 export const readyToCollect = orderStep("ready");
 export const handOver = orderStep("hand-over");
@@ -669,8 +716,18 @@ export const giveBack = (order: ShopOrder, paymentId: string) =>
 export const saveBillTo = (order: ShopOrder, to: BillTo) =>
   shop<ShopOrder>(`orders/${order.id}/bill-to`, "PUT", to);
 export const billListFile = (month: string) => `/api/staff/bills/${month}.csv`;
-export const billFile = (order: ShopOrder, kind: "bill" | "credit") =>
-  `/api/staff/orders/${order.id}/${kind}.pdf`;
+export const billFile = (orderId: string, kind: "bill" | "credit") =>
+  `/api/staff/orders/${orderId}/${kind}.pdf`;
+export const loadBills = (
+  search: string,
+  kind: "all" | "bill" | "credit",
+  month: string,
+  page: number,
+  size: number,
+) =>
+  shop<{ bills: SavedBill[]; total: number }>(
+    `bills?${new URLSearchParams({ search, kind, month, page: String(page), size: String(size) })}`,
+  );
 export const writeToCustomer = (orderId: string, id: string, text: string) =>
   shop<ShopOrder>(`orders/${orderId}/message`, "POST", { id, text });
 export const askAgain = (order: ShopOrder) =>
@@ -698,20 +755,22 @@ export const sendOffer = (order: ShopOrder, lines: OfferLine[], note: string) =>
 /** What staff heard on the phone, or stop waiting for an answer. */
 export const answerOffer = (order: ShopOrder, answer: "yes" | "wait" | "stop") =>
   shop<ShopOrder>(`orders/${order.id}/offer/answer`, "POST", { answer });
-export const loadMe = () => shop<{ name: string; owner: boolean }>("me");
+export const loadMe = () => shop<Me>("me");
+export const changeMe = (name: string, login: string) => shop("me", "PUT", { name, login });
+export const changePassword = (old: string, next: string) =>
+  shop("password", "PUT", { old, new: next });
 export const loadTeam = () => shop<{ people: Person[] }>("team").then((found) => found.people);
-export const addPerson = (name: string) => shop<NewPassword>("team", "POST", { name });
-/** Turn someone on or off, or give them a new password when `active` is left out. */
-export const changePerson = (id: string, active?: boolean) =>
-  shop<NewPassword>(`team/${id}`, "POST", { active });
-export const renamePerson = (id: string, name: string) =>
-  shop<NewPassword>(`team/${id}`, "POST", { name });
+type PersonForm = Pick<Person, "name" | "role"> & { login: string };
+export const addPerson = (person: PersonForm) => shop<NewPassword>("team", "POST", person);
+export const changePerson = (id: string, change: Partial<PersonForm & { active: boolean }>) =>
+  shop<Person>(`team/${id}`, "POST", change);
+export const newPassword = (id: string) => shop<NewPassword>(`team/${id}`, "POST", {});
 export const approveOrder = (order: ShopOrder) =>
   shop<ShopOrder>(`orders/${order.id}/approve`, "POST", { version: order.version });
 export const declineOrder = (order: ShopOrder, reason: string) =>
   shop<ShopOrder>(`orders/${order.id}/reject`, "POST", { version: order.version, reason });
-export const signIn = (password: string) =>
-  call("/api/staff-session", { method: "POST", body: JSON.stringify({ password }) });
+export const signIn = (login: string, password: string) =>
+  call("/api/staff-session", { method: "POST", body: JSON.stringify({ login, password }) });
 export const signOut = () => call("/api/staff-session", { method: "DELETE" });
 
 const money = new Intl.NumberFormat("en-IN", {
@@ -720,6 +779,14 @@ const money = new Intl.NumberFormat("en-IN", {
 });
 export const rupees = (paise: number) => `₹${money.format(paise / 100)}`;
 
+/** What can still be promised: the shelf without parts kept for others. */
+export const free = (part: { stock_qty: number | null; held?: number | null }) =>
+  Math.max(0, (part.stock_qty ?? 0) - (part.held ?? 0));
+export const inStock = (part: { stock_qty: number | null; held?: number | null }) => {
+  if (!part.stock_qty) return "out of stock";
+  return `${part.stock_qty} in stock${part.held ? `, ${part.held} kept for others` : ""}`;
+};
+
 const clock = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
 const day = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
 export const time = (iso: string) => clock.format(new Date(iso));
@@ -727,4 +794,10 @@ export const time = (iso: string) => clock.format(new Date(iso));
 export const when = (iso: string) => {
   const date = new Date(iso);
   return date.toDateString() === new Date().toDateString() ? clock.format(date) : day.format(date);
+};
+/** The day and the time, for something that ends then. */
+export const until = (iso: string) => {
+  const date = new Date(iso);
+  const today = date.toDateString() === new Date().toDateString();
+  return today ? `${clock.format(date)} today` : `${day.format(date)}, ${clock.format(date)}`;
 };

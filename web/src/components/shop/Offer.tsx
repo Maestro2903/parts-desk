@@ -7,7 +7,10 @@ import {
   askAgain,
   cannotWrite,
   draftOffer,
+  free,
+  inStock,
   sendOffer,
+  until,
   when,
   type OfferDraft,
   type OfferLine,
@@ -42,6 +45,15 @@ export function Offer(props: Props) {
       </Card>
     );
   }
+  if (order.held_until && !short) {
+    return (
+      <Card title="They said yes">
+        <p>
+          These parts are kept for them until {until(order.held_until)}. Approve it before then.
+        </p>
+      </Card>
+    );
+  }
   return short ? <Draft key={order.version} {...props} /> : null;
 }
 
@@ -59,7 +71,13 @@ function Asked({ order, busy, act }: Props) {
   const answer = (said: "yes" | "wait" | "stop") => act((now) => answerOffer(now, said));
   return (
     <Card title="Waiting for the customer to answer">
-      <p className="text-[0.8125rem] text-muted-foreground">Asked {when(offer.created_at)}</p>
+      <p className="text-[0.8125rem] text-muted-foreground">
+        Asked {when(offer.created_at)}.{" "}
+        {order.held_until
+          ? `These parts are kept for them until ${until(order.held_until)}.`
+          : offer.lines.some((line) => line.qty > 0) &&
+            "The parts are no longer kept for them. Ask again to keep them for another day."}
+      </p>
       <p className="mt-2 rounded-lg bg-card px-3.5 py-2.5 whitespace-pre-line">{offer.body}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
@@ -127,7 +145,10 @@ function Draft({ order, parts, busy, act }: Props) {
   return (
     <Card title="Not enough stock">
       {order.can_write && (
-        <p>Ask the customer if what you have is okay. Nothing is sent until you press Send.</p>
+        <p>
+          Ask the customer if what you have is okay. It is kept for them for 24 hours while they
+          decide. Nothing is sent until you press Send.
+        </p>
       )}
       <ul className="mt-3 divide-y rounded-lg bg-card px-3.5">
         {short.map((line) => {
@@ -144,15 +165,13 @@ function Draft({ order, parts, busy, act }: Props) {
                     change({
                       line_id: line.id,
                       part_id: part.id,
-                      qty: Math.min(line.qty!, part.stock_qty ?? 0),
+                      qty: Math.min(line.qty!, free(part)),
                     })
                   }
                 />
                 <p className="text-[0.8125rem] text-muted-foreground">
                   Asked for {line.qty}
-                  {offered?.instead_of
-                    ? ` x ${offered.instead_of}`
-                    : `, ${line.stock_qty} in stock`}
+                  {offered?.instead_of ? ` x ${offered.instead_of}` : `, ${inStock(line)}`}
                 </p>
               </div>
               <label className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
@@ -188,9 +207,7 @@ function Draft({ order, parts, busy, act }: Props) {
       {draft && !error && (
         <div className="mt-3">
           <h4 className="text-[0.8125rem] text-muted-foreground">Message</h4>
-          <p className="mt-1 rounded-lg bg-[#d3f0e0] px-3.5 py-2.5 whitespace-pre-line text-[#10231b]">
-            {draft.body}
-          </p>
+          <p className="mt-1 rounded-lg bg-sent px-3.5 py-2.5 whitespace-pre-line">{draft.body}</p>
         </div>
       )}
       {error && (

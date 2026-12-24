@@ -341,7 +341,75 @@
           }
         },
         {
-          "name": "Add Kumar to the team",
+          "name": "Owner signs in with a login ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"gets a key, not the password\", () => { pm.expect(r.key).to.match(/^s_/); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/session",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"owner\",\n  \"password\": \"{{staff_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The right password with a wrong ID is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/session",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"someone\",\n  \"password\": \"{{staff_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add Kumar as a manager",
           "event": [
             {
               "listen": "test",
@@ -370,7 +438,44 @@
             "url": "{{base}}/api/staff/team",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kumar\"\n}",
+              "raw": "{\n  \"name\": \"Kumar\",\n  \"login\": \"kumar\",\n  \"role\": \"manager\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A login ID can't be used twice",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/team",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kumar B\",\n  \"login\": \"KUMAR\",\n  \"role\": \"stock\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -389,7 +494,40 @@
                 "exec": [
                   "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
                   "const r = pm.response.json();",
-                  "pm.test(\"by name, not as owner\", () => { pm.expect(r).to.eql({ name: \"Kumar\", owner: false }); });"
+                  "pm.collectionVariables.set(\"kumar_key\", r.key);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/session",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"Kumar\",\n  \"password\": \"{{kumar_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A password alone opens nothing",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
                 ]
               }
             }
@@ -407,6 +545,266 @@
               }
             ],
             "url": "{{base}}/api/staff/me"
+          }
+        },
+        {
+          "name": "Kumar is a manager",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"by name, not as owner\", () => { pm.expect(r.name).to.eql(\"Kumar\"); pm.expect(r.role).to.eql(\"manager\"); pm.expect(r.owner).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/me"
+          }
+        },
+        {
+          "name": "Kumar changes their password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"old\": \"{{kumar_password}}\",\n  \"new\": \"monsoon-2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The old one stops",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/session",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"kumar\",\n  \"password\": \"{{kumar_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add Asha for the stockroom",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"asha_password\", r.password);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/team",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Asha\",\n  \"login\": \"asha\",\n  \"role\": \"stock\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Asha signs in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"asha_key\", r.key);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/session",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"asha\",\n  \"password\": \"{{asha_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Asha sees the stock",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"without cost prices\", () => { pm.expect(r.parts.every((p) => p.cost_paise === null)).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{asha_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts"
+          }
+        },
+        {
+          "name": "Asha can't see payments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{asha_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/payments"
+          }
+        },
+        {
+          "name": "Asha can't see sales",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{asha_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/summary"
           }
         },
         {
@@ -431,7 +829,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/billing"
@@ -459,7 +857,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/team"
@@ -525,6 +923,93 @@
               }
             ],
             "url": "{{base}}/api/chat/session"
+          }
+        },
+        {
+          "name": "Ordering without a phone number is refused",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"says why\", () => { pm.expect(r.code).to.eql(\"phone_needed\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"activa horn 2\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The customer gives their number",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"tidied\", () => { pm.expect(r.phone).to.eql(\"+919876500001\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/phone",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"98765 00001\",\n  \"name\": \"Priya\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
@@ -776,7 +1261,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/orders/{{order}}/extras",
@@ -829,6 +1314,43 @@
           }
         },
         {
+          "name": "Asha can't approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{asha_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Approve as Kumar",
           "event": [
             {
@@ -855,7 +1377,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/orders/{{order}}/approve",
@@ -1785,7 +2307,110 @@
           }
         },
         {
-          "name": "Take cash",
+          "name": "Take part of it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"part paid\", () => { pm.expect(r.pay_state).to.eql(\"part\"); pm.expect(r.paid_paise).to.eql(10000); pm.expect(r.bill_no).to.eql(null); });",
+                  "pm.collectionVariables.set(\"due\", r.due_paise);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/paid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"upi\",\n  \"amount_paise\": 10000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "More than is left is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/paid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"cash\",\n  \"amount_paise\": 9900000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The payment page asks for the rest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"only what is left\", () => { pm.expect(r.due_paise).to.eql(pm.collectionVariables.get(\"due\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}"
+          }
+        },
+        {
+          "name": "Take the rest in cash",
           "event": [
             {
               "listen": "test",
@@ -2481,6 +3106,160 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"version\": {{version}},\n  \"note\": \"More will come on Monday.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The part is kept for them",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"1 of 1 is kept\", () => { pm.expect(r.part.held).to.eql(1); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{part}}"
+          }
+        },
+        {
+          "name": "Someone else asks for the same part",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"it counts as short\", () => { pm.expect(r.lines[0].stock_ok).to.eql(false); });",
+                  "pm.collectionVariables.set(\"other\", r.id);",
+                  "pm.collectionVariables.set(\"other_version\", r.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"id\": \"{{message}}\", \"name\": \"Mani\", \"phone\": \"98765 00002\", \"lines\": [{\"part_id\": \"{{part}}\", \"qty\": 1}]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Their order can't take it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{other}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{other_version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Decline theirs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{other}}/reject",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{other_version}},\n  \"reason\": \"Out of stock\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3263,6 +4042,36 @@
           }
         },
         {
+          "name": "Every bill is saved",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"and listed\", () => { pm.expect(r.total).to.be.above(1); pm.expect(r.bills[0].number).to.include(\"PD/\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/bills?kind=bill"
+          }
+        },
+        {
           "name": "The public price list hides costs",
           "event": [
             {
@@ -3483,13 +4292,50 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/orders",
             "body": {
               "mode": "raw",
               "raw": "{\"id\": \"{{message}}\", \"name\": \"Selvam\", \"phone\": \"98765 01234\", \"lines\": [{\"part_id\": \"{{new_part}}\", \"qty\": 2}]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "An order without a phone number is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_key}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"id\": \"361777c3-492d-4188-9cb2-8a8444239c3d\", \"name\": \"No Phone\", \"lines\": [{\"part_id\": \"{{new_part}}\", \"qty\": 1}]}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3522,7 +4368,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/orders",
@@ -3564,7 +4410,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/orders/{{order}}/approve",
@@ -3785,7 +4631,7 @@
           }
         },
         {
-          "name": "Kumar's password stops at once",
+          "name": "Kumar is signed out at once",
           "event": [
             {
               "listen": "test",
@@ -3806,7 +4652,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "Bearer {{kumar_password}}"
+                "value": "Bearer {{kumar_key}}"
               }
             ],
             "url": "{{base}}/api/staff/me"

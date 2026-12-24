@@ -47,14 +47,16 @@ class Till:
             order = orders.get_order(conn, row["id"])
             shop = billing.profile(conn)
             bill, credit = (billing.find(conn, row["id"], k) for k in ("bill", "credit"))
-        paid = next((p for p in order["payments"] if p["paid_at"]), None)
-        unpaid = order["pay_state"] == "unpaid"
-        upi = (upi_link(shop["upi_id"], shop["name"], order["total_paise"],
+        paid = (None if order["pay_state"] in orders.OWING else
+                next((p for p in reversed(order["payments"]) if p["paid_at"]), None))
+        unpaid = order["pay_state"] in orders.OWING
+        upi = (upi_link(shop["upi_id"], shop["name"], order["due_paise"],
                         f"Order {order['order_no']}") if unpaid and shop["upi_id"] else None)
         return {
             "id": order["id"], "order_no": order["order_no"], "status": order["status"],
             "language": order["language"], "pay_state": order["pay_state"],
-            "total_paise": order["total_paise"],
+            "total_paise": order["total_paise"], "due_paise": order["due_paise"],
+            "paid_paise": order["paid_paise"],
             "shop": {"name": shop["name"], "phone": shop["phone"], "logo": shop["logo"]},
             "lines": [{"name": x["part_name"], "qty": x["qty"],
                        "total_paise": x["line_total_paise"]} for x in order["lines"]],
@@ -76,7 +78,7 @@ class Till:
             # Two taps wait for each other here, so an order never has two open links.
             order = orders.lock(conn, order_id)
             now = orders.get_order(conn, order_id)
-            if now["pay_state"] != "unpaid":
+            if now["pay_state"] not in orders.OWING:
                 raise OrderError("This order doesn't need a payment.", "stale")
             old = conn.execute("""
                 SELECT *, created_at < now() - make_interval(days => %s) AS old
@@ -89,10 +91,10 @@ class Till:
             made = conn.execute("""
                 INSERT INTO payments (order_id, method, amount_paise, status)
                 VALUES (%s, 'online', %s, 'open') RETURNING id""",
-                (order_id, order["total_paise"])).fetchone()["id"]
+                (order_id, now["due_paise"])).fetchone()["id"]
             shop = billing.profile(conn)["name"]
             link_id, url = self.razorpay.create(
-                made.hex, order["total_paise"], f"Order {order['order_no']} from {shop}",
+                made.hex, now["due_paise"], f"Order {order['order_no']} from {shop}",
                 self.link(order) + "?back=1", int(time.time()) + LINK_DAYS * 86400)
             conn.execute("UPDATE payments SET link_id = %s, url = %s WHERE id = %s",
                          (link_id, url, made))
@@ -103,7 +105,7 @@ class Till:
         with self.pool.connection() as conn:
             orders.lock(conn, order_id)
             order = orders.get_order(conn, order_id)
-            if order["pay_state"] != "unpaid" or order["news"] == "says_paid":
+            if order["pay_state"] not in orders.OWING or order["news"] == "says_paid":
                 return
             conn.execute("UPDATE orders SET news = 'says_paid', updated_at = now() WHERE id = %s",
                          (order_id,))
@@ -176,7 +178,7 @@ class Till:
         news = None
         if order["status"] != "confirmed":
             news = "paid_late"
-        elif sum(p["status"] == "paid" for p in order["payments"]) > 1:
+        elif order["paid_paise"] > order["total_paise"]:
             news = "paid_twice"
         elif method == "online":
             news = "paid"
@@ -186,8 +188,15 @@ class Till:
                      "ELSE coalesce(%s, news) END WHERE id = %s", (news or "", news, order_id))
         orders.log_event(conn, order_id, actor, "paid", after={
             "total_paise": amount, "reason": METHODS[method]})
-        lines = [say("paid", order["language"], total=rupees(amount), no=order["order_no"])]
-        if news in (None, "paid"):
+        if order["due_paise"]:
+            lines = [say("paid_part", order["language"], total=rupees(amount),
+                         no=order["order_no"], left=rupees(order["due_paise"]))]
+            if self.can_pay(conn):
+                lines.append(say("pay", order["language"], total=rupees(order["due_paise"]),
+                                 link=self.link(order)))
+        else:
+            lines = [say("paid", order["language"], total=rupees(amount), no=order["order_no"])]
+        if news in (None, "paid") and not order["due_paise"]:
             if self._bill(conn, order_id):
                 lines.append(say("bill", order["language"], link=self.link(order)))
         self.tell(conn, order, f"paid:{payment_id}", "\n".join(lines))
@@ -226,20 +235,29 @@ class Till:
 
     # Staff
 
-    def take(self, order_id, staff_id, method: str, note: str) -> None:
-        """Staff have the money: cash, or a UPI, card or bank payment they checked themselves."""
+    def take(self, order_id, staff_id, method: str, note: str, amount: int | None = None,
+             due: int | None = None) -> None:
+        """Staff have the money: cash, or a UPI, card or bank payment they checked themselves.
+
+        Without an amount it is everything still owed. `due` is what the screen showed, so the same
+        part payment sent twice is recorded once."""
         self._close_link(order_id)
         with self.pool.connection() as conn:
             orders.lock(conn, order_id)
             order = orders.get_order(conn, order_id)
             self._no_open_link(conn, order_id)
-            if order["pay_state"] != "unpaid":
+            if order["pay_state"] not in orders.OWING:
                 raise OrderError("This order isn't waiting for a payment.", "stale")
+            if due is not None and due != order["due_paise"]:
+                raise OrderError("Another payment was just recorded. Check what is left.", "stale")
+            amount = amount or order["due_paise"]
+            if amount > order["due_paise"]:
+                raise OrderError(f"Only {rupees(order['due_paise'])} is left to pay.")
             made = conn.execute("""
                 INSERT INTO payments (order_id, method, amount_paise, status, staff_id, note,
                                       paid_at)
                 VALUES (%s, %s, %s, 'paid', %s, %s, now()) RETURNING id""",
-                (order_id, method, order["total_paise"], staff_id, note)).fetchone()["id"]
+                (order_id, method, amount, staff_id, note)).fetchone()["id"]
             conn.execute("UPDATE orders SET news = NULL WHERE id = %s", (order_id,))
             self._paid(conn, order_id, made, f"staff:{staff_id}", method)
 
@@ -248,14 +266,14 @@ class Till:
         with self.pool.connection() as conn:
             orders.lock(conn, order_id)
             order = orders.get_order(conn, order_id)
-            if order["pay_state"] != "unpaid":
+            if order["pay_state"] not in orders.OWING:
                 raise OrderError("This order isn't waiting for a payment.", "stale")
             if not self.can_pay(conn):
                 raise OrderError("Add a UPI ID or Razorpay in Bill setup first.")
             if not order["can_write"]:
                 raise OrderError(orders.cannot_write(order))
             self.tell(conn, order, f"pay:{order_id}:{int(time.time() // 60)}",
-                      say("pay", order["language"], total=rupees(order["total_paise"]),
+                      say("pay", order["language"], total=rupees(order["due_paise"]),
                           link=self.link(order)))
 
     def ready(self, order_id, staff_id) -> None:
@@ -410,7 +428,8 @@ class Till:
             payment = next((p for p in paid if p["id"] == str(payment_id)), None)
             if not payment:
                 raise OrderError("That payment has already been returned.", "stale")
-            if order["status"] == "confirmed" and len(paid) < 2:
+            if (order["status"] == "confirmed"
+                    and order["paid_paise"] - payment["amount_paise"] < order["total_paise"]):
                 raise OrderError("Cancel the order first. That returns the money too.")
             conn.execute("UPDATE orders SET news = NULL WHERE id = %s "
                          "AND news IN ('paid_late', 'paid_twice')", (order_id,))
@@ -433,16 +452,20 @@ class Till:
     def ledger(self, show: str, search: str, page: int, size: int) -> dict:
         """Orders with money to collect, collected or to return."""
         state = """CASE WHEN o.status = 'confirmed' THEN
-                       CASE WHEN p.paid > 0 THEN 'paid' ELSE 'unpaid' END
+                       CASE WHEN p.received >= o.total_paise THEN 'paid'
+                            WHEN p.paid > 0 THEN 'part' ELSE 'unpaid' END
                    WHEN p.paid > 0 THEN 'refund_due' WHEN p.refunding > 0 THEN 'refunding'
                    WHEN p.refunded > 0 THEN 'refunded' END"""
         base = f"""
             SELECT o.id::text, o.order_no, c.name AS customer_name, o.total_paise, o.approved_at,
                    o.handed_over_at, p.method, p.paid_at, {state} AS state,
+                   o.total_paise - p.received AS due_paise,
                    (SELECT number FROM bills b WHERE b.order_id = o.id AND kind = 'bill') AS bill_no
             FROM orders o JOIN customers c ON c.id = o.customer_id
             LEFT JOIN LATERAL (
                 SELECT count(*) FILTER (WHERE status = 'paid') AS paid,
+                       coalesce(sum(amount_paise) FILTER (WHERE status = 'paid'), 0)::bigint
+                           AS received,
                        count(*) FILTER (WHERE status = 'refunding') AS refunding,
                        count(*) FILTER (WHERE status = 'refunded') AS refunded,
                        max(paid_at) AS paid_at,
@@ -450,7 +473,7 @@ class Till:
                             FILTER (WHERE paid_at IS NOT NULL))[1] AS method
                 FROM payments WHERE order_id = o.id) p ON true
             WHERE o.payable"""  # noqa: S608
-        groups = {"unpaid": ["unpaid"], "paid": ["paid"],
+        groups = {"unpaid": list(orders.OWING), "paid": ["paid"],
                   "returns": ["refund_due", "refunding", "refunded"]}
         with self.pool.connection() as conn:
             rows = conn.execute(f"""
@@ -461,12 +484,14 @@ class Till:
                 {"s": groups[show], "q": f"%{search.replace('%', '').replace('_', '')}%",
                  "n": size, "skip": (page - 1) * size}).fetchall()
             totals = conn.execute(f"""
-                SELECT count(*) FILTER (WHERE state = 'unpaid') AS unpaid,
-                       coalesce(sum(total_paise) FILTER (WHERE state = 'unpaid'), 0)::bigint
-                           AS unpaid_paise,
-                       coalesce(sum(total_paise) FILTER (WHERE state = 'paid' AND paid_at >=
-                           date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')
-                               AT TIME ZONE 'Asia/Kolkata'), 0)::bigint AS month_paise,
+                SELECT count(*) FILTER (WHERE state IN ('unpaid', 'part')) AS unpaid,
+                       coalesce(sum(due_paise) FILTER (WHERE state IN ('unpaid', 'part')),
+                                0)::bigint AS unpaid_paise,
+                       (SELECT coalesce(sum(y.amount_paise), 0) FROM payments y
+                        JOIN orders z ON z.id = y.order_id AND z.status = 'confirmed'
+                        WHERE y.status = 'paid' AND y.paid_at >=
+                            date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')
+                                AT TIME ZONE 'Asia/Kolkata')::bigint AS month_paise,
                        count(*) FILTER (WHERE state = 'refund_due') AS refund_due
                 FROM ({base}) x""").fetchone()  # noqa: S608
         return {"orders": rows, "total": rows[0]["found"] if rows else 0, "totals": totals}
@@ -482,8 +507,11 @@ class Till:
             order = orders.get_order(conn, order_id)
         status = ""
         if kind == "bill":
-            paid = next((p for p in order["payments"] if p["status"] == "paid"), None)
-            if paid:
+            paid = next((p for p in reversed(order["payments"]) if p["status"] == "paid"), None)
+            if order["pay_state"] == "part":
+                status = (f"{rupees(order['paid_paise'])} paid, "
+                          f"{rupees(order['due_paise'])} due")
+            elif paid:
                 day: datetime = paid["paid_at"].astimezone(billing.IST)
                 status = f"Paid {METHODS[paid['method']]}, {day:%d %b %Y}"
             elif order["status"] == "cancelled":

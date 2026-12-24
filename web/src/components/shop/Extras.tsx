@@ -5,11 +5,14 @@ import { rupees, type ShopOrder } from "@/lib/api";
 export function Extras(props: {
   order: ShopOrder;
   busy: boolean;
+  /** They can change the order at all, and take money off it. */
+  open: boolean;
+  discounts: boolean;
   onSave: (discount: number, delivery: number) => void;
 }) {
   const { order } = props;
   const { discount_paise: discount, delivery_paise: delivery } = order;
-  if (order.status !== "awaiting_approval") {
+  if (!props.open) {
     return (
       <>
         {[
@@ -32,13 +35,21 @@ export function Extras(props: {
   }
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-2 border-b px-4 py-3 sm:px-5">
-      <Amount
-        key={`off-${order.version}`}
-        label="Discount"
-        paise={discount}
-        busy={props.busy}
-        onSave={(paise) => props.onSave(paise, delivery)}
-      />
+      {props.discounts ? (
+        <Amount
+          key={`off-${order.version}`}
+          label="Discount"
+          paise={discount}
+          busy={props.busy}
+          onSave={(paise) => props.onSave(paise, delivery)}
+        />
+      ) : (
+        discount > 0 && (
+          <p className="flex h-9 items-center text-[0.8125rem] text-muted-foreground tabular-nums">
+            Discount {rupees(discount)}
+          </p>
+        )
+      )}
       <Amount
         key={`delivery-${order.version}`}
         label="Delivery"

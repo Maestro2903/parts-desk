@@ -446,9 +446,15 @@ class Desk:
                 return orders.get_order(conn, known["order_id"])
             customer_id = who["id"]
             if customer_id:
-                if not conn.execute("SELECT 1 FROM customers WHERE id = %s",
-                                    (customer_id,)).fetchone():
+                known = conn.execute(f"SELECT {orders.PHONE} AS phone FROM customers c "  # noqa: S608
+                                     "WHERE id = %s FOR UPDATE", (customer_id,)).fetchone()
+                if not known:
                     raise orders.OrderError("That customer was not found.")
+                if not known["phone"]:
+                    if not who["phone"]:
+                        raise orders.OrderError("Enter a phone number for this customer.")
+                    conn.execute("UPDATE customers SET phone = %s WHERE id = %s",
+                                 (who["phone"], customer_id))
             else:
                 # A number typed into the web chat proves nothing, so it never matches here.
                 # Otherwise a stranger could see this order by leaving someone else's number.
