@@ -37,6 +37,8 @@ D to decline, / to search.
 
 ## Stock
 
+![The stock list, with parts that are low or out marked](images/stock.webp)
+
 - Add a part, or edit its name, brand, category, price, cost, shelf, bikes and notes. The part number is fixed.
 - Add a photo. It is shrunk in the browser, then checked and saved again by the server, which drops camera details
   such as location. Photos live in the database, because the server's own disk is wiped on every deploy.

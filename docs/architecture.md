@@ -115,6 +115,26 @@ The same number always opens the same orders. Without Twilio's keys the code is 
 only a demo and proves nothing, so each sign-in starts empty and can't see orders made earlier with that number. Demo sign-ins
 stop working once Twilio is set up.
 
+## How a bill is made
+
+```mermaid
+flowchart LR
+  paid["Paid in full"] --> bill["Bill made once,<br/>with the next number"]
+  handed["Handed over, sent,<br/>or made by staff"] --> bill
+  bill --> kept[("Copy of everything<br/>printed on it")]
+  kept --> page["Customer's page<br/>and staff preview"]
+  kept --> pdf["PDF"]
+  bill -- "cancelled later" --> credit["Credit note"]
+  credit --> kept
+```
+
+`billing.py` works out the GST inside each price and saves the names, parts, tax and total with the bill. The number is taken in the
+same transaction, so there are no gaps. If the shop later changes its name, address or prices, old bills stay as they were.
+
+`BillPaper` shows a bill on the customer's page, in the staff preview and on the Bill setup page. `pdf.py` draws the PDF from the
+same saved copy. The total in words is the only thing added when a bill is shown, and it is worked out from the saved total.
+Printing uses the PDF, so the paper and the file match.
+
 ## The two sites
 
 Everything a page shows comes from the backend through `lib/api.ts`. The pages hold no prices or rules of their own.

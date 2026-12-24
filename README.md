@@ -81,6 +81,8 @@ After approval, the customer gets a link to pay with Razorpay, UPI or cash. The 
 with GST worked out and HSN codes checked against the official list. Staff can open, print or save any bill. Part payments,
 refunds and credit notes are covered too.
 
+![A saved bill open on the Bills page, ready to print](docs/images/bills.webp)
+
 <p align="center">
   <img src="docs/images/bill-phone.webp" width="300" alt="A paid tax invoice on a phone">
   &nbsp;&nbsp;

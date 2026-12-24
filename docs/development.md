@@ -94,6 +94,9 @@ has already run on the live database.
 **Change a staff page.** Keep the bars at the top and bottom 56 px high (`h-14`). Tabs over a line use the `tab-box` style with a
 `Glide` in the same group. Never give two neighbours in JSX the same `key`, or React leaves the old one on the page.
 
+**Change how a bill looks.** Change `BillPaper.tsx` and `pdf.py` together, and look at a bill with GST, one without, and a credit
+note. Don't change what `billing.py` saves without checking that older bills still open.
+
 **Add a staff route.** Give it the narrowest role in its signature (`Sell`, `Stock`, `Parts` and so on in `main.py`), add its call to
 `web/src/lib/api.ts`, and test that a role without access gets a 403.
 
