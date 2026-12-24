@@ -20,6 +20,10 @@ const line = (id: string, name: string, qty: number, price: number) => ({
 });
 const EXAMPLE: Slip = {
   order_no: 1042,
+  token: null,
+  pay_state: null,
+  bill_no: null,
+  handed_over: false,
   status: "confirmed",
   created_at: "2026-01-01T00:00:00Z",
   lines: [

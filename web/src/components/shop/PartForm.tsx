@@ -76,6 +76,7 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
   const old = props.editing?.part;
   const [category, setCategory] = useState<Category>(old?.category ?? "brakes");
   const [unit, setUnit] = useState(old?.unit ?? "piece");
+  const [rate, setRate] = useState(old?.gst_rate == null ? "usual" : String(old.gst_rate));
   const [bikes, setBikes] = useState<string[]>(props.editing?.vehicles ?? []);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,6 +97,8 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
       min_stock: Number(text("min")),
       location: text("location"),
       notes: text("notes"),
+      hsn: text("hsn") || null,
+      gst_rate: rate === "usual" ? null : Number(rate),
       vehicles: bikes,
     };
     setBusy(true);
@@ -241,6 +244,28 @@ function Form(props: { editing?: PartDetail; onClose: () => void; onSaved: (part
               className={field}
             />
           </Label>
+          <Label text="HSN code">
+            <input
+              name="hsn"
+              inputMode="numeric"
+              pattern="\d{4}|\d{6}|\d{8}"
+              title="4, 6 or 8 digits"
+              maxLength={8}
+              defaultValue={old?.hsn ?? ""}
+              placeholder="Same as Bill setup"
+              className={field}
+            />
+          </Label>
+          <Pick
+            id="part-rate"
+            text="GST rate"
+            value={rate}
+            onChange={setRate}
+            options={[
+              ["usual", "Same as Bill setup"],
+              ...["0", "5", "18", "40"].map((n) => [n, `${n}%`]),
+            ]}
+          />
         </div>
         <fieldset>
           <legend className="font-medium">Bikes it fits</legend>

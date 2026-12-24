@@ -29,6 +29,127 @@ export type Slip = {
   status: "collecting" | "awaiting_approval" | "confirmed" | "rejected" | "cancelled";
   created_at: string;
   lines: SlipLine[];
+  /** Opens the payment page and the bill. Null until the shop approves. */
+  token: string | null;
+  pay_state: PayState | null;
+  bill_no: string | null;
+  handed_over: boolean;
+};
+
+export type PayState = "unpaid" | "paid" | "refund_due" | "refunding" | "refunded";
+export type PayMethod = "online" | "cash" | "upi" | "card" | "bank";
+export type Payment = {
+  id: string;
+  method: PayMethod;
+  amount_paise: number;
+  status: "paid" | "refunding" | "refunded";
+  note: string;
+  refund_error: string | null;
+  paid_at: string;
+  refunded_at: string | null;
+};
+/** Something the customer did that staff should see. */
+export type News =
+  "replied" | "cancelled" | "cancel_asked" | "paid" | "says_paid" | "paid_late" | "paid_twice";
+export type TaxMode = "none" | "regular" | "composition";
+/** Everything printed on one bill. It never changes once made. */
+export type BillData = {
+  title: string;
+  number: string;
+  date: string;
+  order_no: number;
+  tax_mode: TaxMode;
+  shop: {
+    name: string;
+    address: string;
+    phone: string;
+    email: string;
+    gstin: string;
+    footer: string;
+    logo: string | null;
+    state: string;
+    state_code: string;
+  };
+  to: {
+    name: string;
+    phone: string;
+    address: string;
+    gstin: string;
+    state: string;
+    state_code: string;
+  };
+  lines: {
+    name: string;
+    qty: number;
+    unit: string;
+    price_paise: number;
+    total_paise: number;
+    hsn: string;
+    rate?: number;
+  }[];
+  taxable?: number;
+  cgst?: number;
+  sgst?: number;
+  igst?: number;
+  total_paise: number;
+  against?: { number: string; date: string };
+};
+export type PayPage = {
+  order_no: number;
+  status: Slip["status"];
+  language: "en" | "ta" | "hi";
+  pay_state: PayState | null;
+  total_paise: number;
+  shop: { name: string; phone: string; logo: string | null };
+  lines: { name: string; qty: number; total_paise: number }[];
+  online: boolean;
+  test: boolean;
+  upi: string | null;
+  upi_id: string | null;
+  upi_qr: string | null;
+  says_paid: boolean;
+  paid: { method: PayMethod; at: string } | null;
+  bill: BillData | null;
+  credit: BillData | null;
+};
+export type Profile = {
+  name: string;
+  address: string;
+  state: string;
+  phone: string;
+  email: string;
+  tax_mode: TaxMode;
+  gstin: string;
+  gst_rate: number;
+  hsn: string;
+  prefix: string;
+  footer: string;
+  upi_id: string;
+  logo: string | null;
+};
+export type BillSetup = {
+  profile: Profile;
+  sample: BillData;
+  states: Record<string, string>;
+  razorpay: { ready: boolean; test: boolean; webhook: string; secret: string };
+};
+export type BillTo = { name?: string; address?: string; gstin?: string; state?: string };
+export type LedgerRow = {
+  id: string;
+  order_no: number;
+  customer_name: string;
+  total_paise: number;
+  approved_at: string;
+  handed_over_at: string | null;
+  method: PayMethod | null;
+  paid_at: string | null;
+  state: PayState;
+  bill_no: string | null;
+};
+export type Ledger = {
+  orders: LedgerRow[];
+  total: number;
+  totals: { unpaid: number; unpaid_paise: number; month_paise: number; refund_due: number };
 };
 
 export type Conversation = {
@@ -55,6 +176,8 @@ export type Part = {
   location?: string;
   notes?: string;
   cost_paise?: number | null;
+  hsn?: string | null;
+  gst_rate?: number | null;
 };
 
 export type Category =
@@ -71,6 +194,7 @@ export type QueueOrder = {
   needs_person: boolean;
   /** The customer answered staff, and nobody has opened the order since. */
   reply_waiting: boolean;
+  news: News | null;
   total_paise: number;
   created_at: string;
   items: string[] | null;
@@ -81,7 +205,7 @@ export type Queue = {
   total: number;
   counts: Partial<Record<OrderStatus, number>>;
   /** Orders in any tab whose customer answered staff, until someone opens them. */
-  replied: { id: string; customer_name: string }[];
+  replied: { id: string; customer_name: string; news: News }[];
 };
 
 export type ShopLine = {
@@ -119,12 +243,35 @@ export type ShopOrder = {
   version: number;
   created_at: string;
   lines: ShopLine[];
+  /** Approved since payments were added, so it can be paid and billed. */
+  payable: boolean;
+  pay_state: PayState | null;
+  payments: Payment[];
+  bill_no: string | null;
+  credit_no: string | null;
+  handed_over_at: string | null;
+  news: News | null;
+  bill_to: BillTo;
 };
 
 export type ShopMessage = ChatMessage & { about_this_order: boolean; problem: string | null };
 export type OrderEvent = {
   id: number;
-  action: "submitted" | "flagged" | "edited" | "approved" | "rejected" | "cancelled" | "taken_over";
+  action:
+    | "submitted"
+    | "flagged"
+    | "edited"
+    | "approved"
+    | "rejected"
+    | "cancelled"
+    | "taken_over"
+    | "cancel_asked"
+    | "kept"
+    | "paid"
+    | "says_paid"
+    | "handed_over"
+    | "refund_sent"
+    | "refunded";
   actor: string;
   created_at: string;
   after: { reason?: string; total_paise?: number } | null;
@@ -186,6 +333,8 @@ export type NewPart = {
   min_stock: number;
   location: string;
   notes: string;
+  hsn: string | null;
+  gst_rate: number | null;
   vehicles: string[];
   names: string[];
 };
@@ -404,6 +553,41 @@ export const cancelOrder = (order: ShopOrder, reason: string) =>
   shop<ShopOrder>(`orders/${order.id}/cancel`, "POST", { version: order.version, reason });
 export const loadOrder = (id: string) =>
   shop<{ order: ShopOrder; messages: ShopMessage[]; events: OrderEvent[] }>(`orders/${id}`);
+const bill = <T>(token: string, action = "", method = "GET") =>
+  call<T>(`/api/bill/${token}${action}`, { method });
+export const loadPayPage = (token: string) => bill<PayPage>(token);
+export const startPayment = (token: string) => bill<{ url: string }>(token, "/pay", "POST");
+export const checkPayment = (token: string) => bill<PayPage>(token, "/check", "POST");
+export const sayPaid = (token: string) => bill<PayPage>(token, "/said-paid", "POST");
+export const logoUrl = (version: string) => `/api/logo/${version}`;
+
+export const loadBillSetup = () => shop<BillSetup>("billing");
+export const saveBillSetup = (profile: Profile) => shop<BillSetup>("billing", "PUT", profile);
+export const saveLogo = (file: Blob) =>
+  staff<BillSetup>("billing/logo", {
+    method: "PUT",
+    body: file,
+    headers: { "Content-Type": file.type },
+  });
+export const removeLogo = () => shop<BillSetup>("billing/logo", "DELETE");
+export const loadLedger = (show: string, search: string, page: number, size: number) =>
+  shop<Ledger>(
+    `payments?${new URLSearchParams({ show, search, page: String(page), size: String(size) })}`,
+  );
+const orderStep = (step: string) => (order: ShopOrder) =>
+  shop<ShopOrder>(`orders/${order.id}/${step}`, "POST");
+export const markPaid = (order: ShopOrder, method: PayMethod, note: string) =>
+  shop<ShopOrder>(`orders/${order.id}/paid`, "POST", { method, note });
+export const sendPayLink = orderStep("remind");
+export const handOver = orderStep("hand-over");
+export const makeBill = orderStep("bill");
+export const keepOrder = orderStep("keep");
+export const giveBack = (order: ShopOrder, paymentId: string) =>
+  shop<ShopOrder>(`orders/${order.id}/refund`, "POST", { payment_id: paymentId });
+export const saveBillTo = (order: ShopOrder, to: BillTo) =>
+  shop<ShopOrder>(`orders/${order.id}/bill-to`, "PUT", to);
+export const billFile = (order: ShopOrder, kind: "bill" | "credit") =>
+  `/api/staff/orders/${order.id}/${kind}.pdf`;
 export const writeToCustomer = (orderId: string, id: string, text: string) =>
   shop<ShopOrder>(`orders/${orderId}/message`, "POST", { id, text });
 export const askAgain = (order: ShopOrder) =>

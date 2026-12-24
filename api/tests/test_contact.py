@@ -115,18 +115,13 @@ def test_writing_to_a_silent_customer_takes_the_order_over(client, chat, order_o
     assert write(client, order)["status"] == "awaiting_approval"
 
 
-def test_a_customer_can_cancel_until_the_shop_approves(client, chat, order_of, db):
+def test_a_customer_can_cancel_before_the_shop_approves(client, chat, order_of):
     for text in ("activa horn 1", ASK):
         chat.send(text)
         order = order_of(chat)[-1]
         r = client.post(f"/api/chat/orders/{order['order_no']}/cancel", headers=chat.headers)
         assert r.status_code == 200, r.text
         assert order_of(chat)[-1]["status"] == "cancelled"
-    chat.send("activa horn 1")
-    order = order_of(chat)[-1]
-    staff(client, order, "approve", {"version": order["version"]})
-    r = client.post(f"/api/chat/orders/{order['order_no']}/cancel", headers=chat.headers)
-    assert r.status_code == 409 and order_of(chat)[-1]["status"] == "confirmed"
 
 
 def test_nobody_can_cancel_someone_elses_order(client, chat, order_of):

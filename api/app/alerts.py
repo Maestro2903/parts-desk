@@ -8,6 +8,7 @@ import logging
 import secrets
 import threading
 import time
+from collections.abc import Callable
 
 import httpx
 from psycopg import Connection
@@ -27,6 +28,17 @@ READERS = {
                                           "plan."),
     "look": ("Photos can't be read", "The last 3 tries failed. Check the Anthropic key."),
 }
+
+
+# The order's news, what to say about it, and what to do.
+NEWS = [
+    ("cancelled", "cancelled an order", "Any stock it held is back on the shelf count."),
+    ("cancel_asked", "asked to cancel", "They have paid, been billed or have the parts, so you "
+                                        "decide."),
+    ("says_paid", "said they paid by UPI", "Check your UPI app, then mark the order as paid."),
+    ("paid_late", "paid for a cancelled order", "Open the order to send the money back."),
+    ("paid_twice", "paid twice", "Open the order to send one payment back."),
+]
 
 
 class PushFailed(Exception):
@@ -74,6 +86,22 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
         add("replied", f"{replied['n']} {'customer' if replied['n'] == 1 else 'customers'} "
             "replied to you", "Open the order to read it.", f"/shop?order={replied['id']}",
             replied["newest"])
+
+    for news, title, detail in NEWS:
+        row = conn.execute("""
+            SELECT count(*) AS n, max(order_no) AS newest,
+                   (array_agg(id::text ORDER BY updated_at DESC))[1] AS id
+            FROM orders WHERE news = %s""", (news,)).fetchone()
+        if row["n"]:
+            count = "A customer" if row["n"] == 1 else f"{row['n']} customers"
+            add(news, f"{count} {title}", detail, f"/shop?order={row['id']}", row["newest"])
+    failed = conn.execute("""
+        SELECT count(*) AS n, (array_agg(order_id::text))[1] AS id FROM payments
+        WHERE status IN ('paid', 'refunding') AND refund_error IS NOT NULL""").fetchone()
+    if failed["n"]:
+        add("refund", "A refund wasn't sent" if failed["n"] == 1
+            else f"{failed['n']} refunds weren't sent",
+            "The order shows the reason. Try it again there.", f"/shop?order={failed['id']}")
 
     lost = conn.execute("""
         SELECT count(*) FILTER (WHERE direction = 'in') AS unread,
@@ -128,9 +156,11 @@ def _s(word: str, n: int) -> str:
 
 class Watch:
     def __init__(self, pool: ConnectionPool, settings: Settings, sandbox: bool = False,
-                 transport: httpx.BaseTransport | None = None):
+                 transport: httpx.BaseTransport | None = None,
+                 also: Callable[[], None] | None = None):
         self.pool, self.settings, self.sandbox = pool, settings, sandbox
         self.http = httpx.Client(base_url="https://ntfy.sh", timeout=10, transport=transport)
+        self.also = also
         self.stop = threading.Event()
         self.active_until = 0.0
         self.active()
@@ -142,6 +172,8 @@ class Watch:
         while not self.stop.wait(EVERY_SECONDS):
             if time.monotonic() < self.active_until:
                 try:
+                    if self.also:
+                        self.also()
                     self.check()
                 except Exception:
                     log.exception("could not check for problems")

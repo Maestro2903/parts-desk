@@ -19,3 +19,5 @@ services:
       - { key: WHATSAPP_VERIFY_TOKEN, sync: false }
       - { key: WHATSAPP_SANDBOX_KEY, sync: false }
       - { key: ELEVENLABS_API_KEY, sync: false }
+      - { key: RAZORPAY_KEY_ID, sync: false }
+      - { key: RAZORPAY_KEY_SECRET, sync: false }

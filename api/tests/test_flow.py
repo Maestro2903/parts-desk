@@ -268,7 +268,7 @@ def test_a_customer_cannot_reach_anything_on_the_shop_side(client, chat, order_o
     assert len(routes) > 20
     for route in routes:
         path = route.path.format(seq=1, order_id=order["id"], part_id=part, name_id=1,
-                                 customer_id=order["customer_id"])
+                                 customer_id=order["customer_id"], kind="bill")
         for method in route.methods:
             r = client.request(method, path, headers=chat.headers, json={})
             assert r.status_code == 401, (method, path, r.status_code)

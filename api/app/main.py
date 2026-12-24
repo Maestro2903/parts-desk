@@ -12,20 +12,23 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
+import segno
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from . import media, orders, photos, shop, whatsapp
+from . import billing, media, orders, photos, shop, whatsapp
 from .alerts import PushFailed
 from .config import Settings, get_settings
 from .db import make_pool, migrate
 from .embeddings import fill_missing, make_embedder
 from .extract import make_extractor
+from .pay import PayError
 from .samples import add_samples
 from .seed import STAFF_EMAIL, refill, seed
-from .service import Desk, LimitReached
+from .service import Desk, LimitReached, webhook_secret
 from .text import VEHICLES
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -82,6 +85,8 @@ Unit = Literal["piece", "set", "pair", "bottle", "kit"]
 Price = Annotated[int, Field(ge=100, le=100_000_00)]
 Cost = Annotated[int, Field(ge=0, le=100_000_00)]
 Count = Annotated[int, Field(ge=0, le=99999)]
+GST = Literal[0, 5, 18, 40]
+Hsn = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^(\d{4}|\d{6}|\d{8})?$")]
 Bike = Annotated[str, AfterValidator(lambda name: known_bike(name))]
 
 
@@ -103,6 +108,8 @@ class PartUpdate(BaseModel):
     min_stock: Count = None
     location: Short = None
     notes: Note = None
+    hsn: Hsn | None = None
+    gst_rate: GST | None = None
     vehicles: list[Bike] = None
     active: bool = None
 
@@ -118,8 +125,54 @@ class NewPart(BaseModel):
     min_stock: Count = 3
     location: Short = ""
     notes: Note = ""
+    hsn: Hsn | None = None
+    gst_rate: GST | None = None
     vehicles: list[Bike] = []
     names: list[Words] = Field(default=[], max_length=20)
+
+
+State = Annotated[str, AfterValidator(lambda code: known_state(code))]
+
+
+def known_state(code: str) -> str:
+    if code and code not in billing.STATES:
+        raise ValueError("Choose a state from the list.")
+    return code
+
+
+class Profile(BaseModel):
+    """Everything on the shop's bills, saved together."""
+    name: Words
+    address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] = ""
+    state: Annotated[State, StringConstraints(min_length=2)]
+    phone: Short = ""
+    email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
+    tax_mode: Literal["none", "regular", "composition"]
+    gstin: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True,
+                                            max_length=15)] = ""
+    gst_rate: GST
+    hsn: Hsn
+    prefix: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True,
+                                             pattern=r"^[A-Za-z0-9]{1,3}$")]
+    footer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    upi_id: Short = ""
+
+
+class BillTo(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=90)] = ""
+    address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] = ""
+    gstin: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True,
+                                            max_length=15)] = ""
+    state: State = ""
+
+
+class Taken(BaseModel):
+    method: Literal["cash", "upi", "card", "bank"]
+    note: Short = ""
+
+
+class GiveBack(BaseModel):
+    payment_id: UUID
 
 
 class StockMove(BaseModel):
@@ -164,6 +217,10 @@ def public_slip(order: dict) -> dict:
     return {
         "order_no": order["order_no"], "status": order["status"],
         "created_at": order["created_at"],
+        # The payment page and the bill. Only approved orders have them.
+        "token": order["token"] if order["payable"] else None,
+        "pay_state": order["pay_state"], "bill_no": order["bill_no"],
+        "handed_over": order["handed_over_at"] is not None,
         "lines": [{
             "id": x["id"], "qty": x["qty"], "name": x["part_name"] or x["raw_text"],
             "short": bool(x["part_id"] and x["qty"] and not x["stock_ok"]),
@@ -233,6 +290,10 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.exception_handler(orders.OrderError)
     async def cannot(_, error: orders.OrderError):
         return JSONResponse({"detail": str(error), "code": error.code}, 409)
+
+    @app.exception_handler(PayError)
+    async def no_payment(_, error: PayError):
+        return JSONResponse({"detail": str(error)}, 503)
 
     @app.exception_handler(shop.PartError)
     async def bad_part(_, error: shop.PartError):
@@ -433,6 +494,111 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             later.add_task(d.answer, saved)
         return {"ok": True}
 
+    # Paying and bills. The long random token in the address is what lets a customer in.
+
+    def payable(token: str, d: Desk) -> dict:
+        found = d.till.page(token) if re.fullmatch(r"[0-9a-f]{32}", token) else None
+        if not found:
+            raise HTTPException(404, "There is no bill at this address.")
+        return found
+
+    def pay_page(token: str, d: Desk) -> dict:
+        found = payable(token, d)
+        svg = segno.make(found["upi"], error="m") if found["upi"] else None
+        return {**{k: v for k, v in found.items() if k != "id"},
+                "upi_qr": svg.svg_inline(scale=5, border=2, omitsize=True) if svg else None}
+
+    @app.get("/api/bill/{token}")
+    def read_bill(token: str, d: DeskDep):
+        return pay_page(token, d)
+
+    @app.post("/api/bill/{token}/pay")
+    def start_payment(token: str, d: DeskDep):
+        return {"url": d.till.start(payable(token, d)["id"])}
+
+    @app.post("/api/bill/{token}/check")
+    def check_payment(token: str, d: DeskDep, later: BackgroundTasks):
+        d.till.check(payable(token, d)["id"])
+        later.add_task(d.answer, [])
+        return pay_page(token, d)
+
+    @app.post("/api/bill/{token}/said-paid")
+    def said_paid(token: str, d: DeskDep):
+        d.till.says_paid(payable(token, d)["id"])
+        return pay_page(token, d)
+
+    def as_file(found: tuple[bytes, str] | None) -> Response:
+        if not found:
+            raise HTTPException(404, "There is no bill yet.")
+        return Response(found[0], media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{found[1]}"'})
+
+    @app.get("/api/bill/{token}/{kind}.pdf")
+    def bill_file(token: str, kind: Literal["bill", "credit"], d: DeskDep):
+        return as_file(d.till.paper(payable(token, d)["id"], kind))
+
+    @app.get("/api/logo/{version}")
+    def shop_logo(version: str, d: DeskDep):
+        with d.pool.connection() as conn:
+            data = billing.logo(conn, version)
+        if not data:
+            raise HTTPException(404, "Not found")
+        return Response(data, media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.post("/api/razorpay")
+    async def razorpay_event(request: Request, d: DeskDep, later: BackgroundTasks,
+                             x_razorpay_signature: Annotated[str, Header()] = ""):
+        body = await request.body()
+        if not d.till.razorpay.genuine(body, x_razorpay_signature):
+            raise HTTPException(401, "That signature isn't right.")
+        event = d.till.razorpay.read(body)
+        if event:
+            # An error here makes Razorpay send the event again.
+            await run_in_threadpool(d.till.heard, event)
+            later.add_task(d.answer, [])
+        return {"ok": True}
+
+    def setup(d: Desk, saved: dict) -> dict:
+        return {"profile": saved, "sample": billing.sample(saved), "states": billing.STATES,
+                "razorpay": {"ready": d.till.razorpay.ready, "test": d.till.razorpay.test,
+                             "webhook": f"{settings.chat_url}/api/razorpay",
+                             "secret": webhook_secret(settings)}}
+
+    @app.get("/api/staff/billing")
+    def bill_setup(d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return setup(d, billing.profile(conn))
+
+    @app.put("/api/staff/billing")
+    def save_setup(body: Profile, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return setup(d, billing.save_profile(conn, body.model_dump()))
+
+    @app.put("/api/staff/billing/logo")
+    async def put_logo(request: Request, d: DeskDep, user: Staff):
+        data = await request.body()
+        if len(data) > photos.MAX_BYTES:
+            raise HTTPException(413, "That file is over 4 MB. Choose a smaller one.")
+
+        def store():
+            with d.pool.connection() as conn:
+                return setup(d, billing.save_logo(conn, data))
+        return await run_in_threadpool(store)
+
+    @app.delete("/api/staff/billing/logo")
+    def drop_logo(d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return setup(d, billing.save_logo(conn, None))
+
+    @app.get("/api/staff/payments")
+    def ledger(d: DeskDep, user: Staff,
+               show: Literal["unpaid", "paid", "returns"] = "unpaid",
+               search: Annotated[str, Query(max_length=60)] = "",
+               page: Annotated[int, Query(ge=1, le=10000)] = 1,
+               size: Annotated[int, Query(ge=1, le=100)] = 25):
+        return d.till.ledger(show, search, page, size)
+
     @app.get("/api/staff/alerts")
     def alerts(d: DeskDep, user: Staff):
         d.watch.check()
@@ -605,7 +771,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                        count(*) AS n FROM orders GROUP BY 1""").fetchall()
             rows = conn.execute(f"""
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
-                       o.reply_waiting,
+                       o.reply_waiting, o.news,
                        o.total_paise, o.created_at, o.approved_at, count(*) OVER () AS found,
                        (SELECT array_agg(coalesce(p.name, l.raw_text) ORDER BY l.position)
                         FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
@@ -619,9 +785,10 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 ORDER BY o.created_at DESC, o.order_no DESC
                 LIMIT %(n)s OFFSET %(skip)s""", scope).fetchall()  # noqa: S608
             replied = conn.execute("""
-                SELECT o.id::text, c.name AS customer_name
+                SELECT o.id::text, c.name AS customer_name, coalesce(o.news, 'replied') AS news
                 FROM orders o JOIN customers c ON c.id = o.customer_id
-                WHERE o.reply_waiting ORDER BY o.updated_at DESC LIMIT 20""").fetchall()
+                WHERE o.reply_waiting OR o.news IS NOT NULL
+                ORDER BY o.updated_at DESC LIMIT 20""").fetchall()
         total = rows[0]["found"] if rows else 0
         return {"orders": rows, "total": total, "counts": {r["status"]: r["n"] for r in counts},
                 "replied": replied}
@@ -629,8 +796,11 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.get("/api/staff/orders/{order_id}")
     def one_order(order_id: OrderId, d: DeskDep):
         with d.pool.connection() as conn:
-            conn.execute("UPDATE orders SET reply_waiting = false WHERE id = %s "
-                         "AND reply_waiting", (order_id,))
+            # Seen. News that needs an answer stays until staff act on it.
+            conn.execute("""
+                UPDATE orders SET reply_waiting = false,
+                       news = CASE WHEN news NOT IN ('cancelled', 'paid') THEN news END
+                WHERE id = %s AND (reply_waiting OR news IS NOT NULL)""", (order_id,))
             order = orders.get_order(conn, order_id)
             chat = conn.execute("""
                 SELECT * FROM (
@@ -671,6 +841,61 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.post("/api/staff/orders/{order_id}/take-over")
     def take_over(order_id: OrderId, body: Decision, d: DeskDep, user: Staff):
         return d.take_over(order_id, user.id, body.version)
+
+    def fresh(d: Desk, order_id: UUID, later: BackgroundTasks) -> dict:
+        tell(d, later)
+        with d.pool.connection() as conn:
+            return orders.get_order(conn, order_id)
+
+    @app.get("/api/staff/orders/{order_id}/{kind}.pdf")
+    def staff_bill_file(order_id: OrderId, kind: Literal["bill", "credit"], d: DeskDep):
+        return as_file(d.till.paper(order_id, kind))
+
+    @app.post("/api/staff/orders/{order_id}/paid")
+    def mark_paid(order_id: OrderId, body: Taken, d: DeskDep, user: Staff,
+                  later: BackgroundTasks):
+        d.till.take(order_id, user.id, body.method, body.note)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/remind")
+    def remind(order_id: OrderId, d: DeskDep, later: BackgroundTasks):
+        d.till.remind(order_id)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/hand-over")
+    def hand_over(order_id: OrderId, d: DeskDep, user: Staff, later: BackgroundTasks):
+        d.till.hand_over(order_id, user.id)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/bill")
+    def make_bill(order_id: OrderId, d: DeskDep, later: BackgroundTasks):
+        d.till.make_bill(order_id)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/refund")
+    def refund(order_id: OrderId, body: GiveBack, d: DeskDep, user: Staff,
+               later: BackgroundTasks):
+        d.till.give_back(order_id, user.id, body.payment_id)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/keep")
+    def keep(order_id: OrderId, d: DeskDep, user: Staff, later: BackgroundTasks):
+        """Staff decided against what the customer asked, or have dealt with it."""
+        with d.pool.connection() as conn:
+            conn.execute("UPDATE orders SET news = NULL WHERE id = %s", (order_id,))
+            orders.log_event(conn, order_id, f"staff:{user.id}", "kept")
+        return fresh(d, order_id, later)
+
+    @app.put("/api/staff/orders/{order_id}/bill-to")
+    def bill_to(order_id: OrderId, body: BillTo, d: DeskDep, later: BackgroundTasks):
+        if body.gstin and not billing.is_gstin(body.gstin):
+            raise HTTPException(409, "That GSTIN isn't right. Check each letter and number.")
+        with d.pool.connection() as conn:
+            conn.execute("""
+                UPDATE customers SET bill_to = %s
+                WHERE id = (SELECT customer_id FROM orders WHERE id = %s)""",
+                (Jsonb({k: v for k, v in body.model_dump().items() if v}), order_id))
+        return fresh(d, order_id, later)
 
     @app.post("/api/staff/orders/{order_id}/approve")
     def approve(order_id: OrderId, body: Decision, d: DeskDep, user: Staff,

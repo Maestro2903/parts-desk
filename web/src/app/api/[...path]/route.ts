@@ -9,7 +9,12 @@ export const maxDuration = 90;
 async function forward(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const headers = new Headers(backendHeaders(request));
-  for (const name of ["content-type", "x-chat-session", "x-hub-signature-256"]) {
+  for (const name of [
+    "content-type",
+    "x-chat-session",
+    "x-hub-signature-256",
+    "x-razorpay-signature",
+  ]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
@@ -36,6 +41,9 @@ async function forward(request: Request): Promise<Response> {
       status: answer.status,
       headers: {
         "content-type": answer.headers.get("content-type") ?? "application/json",
+        ...(answer.headers.has("content-disposition") && {
+          "content-disposition": answer.headers.get("content-disposition")!,
+        }),
         // Photos are named by their content, so they can be kept. Nothing else can.
         "cache-control":
           (answer.headers.get("content-type")?.startsWith("image/") &&

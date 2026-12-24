@@ -12,7 +12,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Bill } from "@/components/Bill";
+import { Bill, BillLink } from "@/components/Bill";
 import { ChatLine } from "@/components/ChatLine";
 import { ShopPanel, type Tab } from "@/components/chat/ShopPanel";
 import { Recorder } from "@/components/chat/Recorder";
@@ -367,6 +367,7 @@ export default function Chat() {
                             {bill && (
                               <div className="mt-2">
                                 <Bill slip={order}>
+                                  <BillLink slip={order} />
                                   {order.status === "confirmed" && (
                                     <button
                                       type="button"

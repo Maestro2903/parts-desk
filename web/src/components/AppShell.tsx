@@ -9,8 +9,10 @@ import {
   LogOut,
   MessageCircle,
   Package,
+  ReceiptText,
   Search,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -78,12 +80,14 @@ const NAV: { heading: string; items: NavItem[] }[] = [
       { href: "/shop", label: "Orders", icon: Inbox },
       { href: "/shop/overview", label: "Overview", icon: ChartNoAxesColumn },
       { href: "/shop/stock", label: "Stock", icon: Package },
+      { href: "/shop/payments", label: "Payments", icon: Wallet },
       { href: "/shop/customers", label: "Customers", icon: Users },
     ],
   },
   {
     heading: "Setup",
     items: [
+      { href: "/shop/billing", label: "Bill setup", icon: ReceiptText, extra: true },
       { href: "/shop/alerts", label: "Alerts", icon: Bell, extra: true },
       { href: "/shop/whatsapp", label: "WhatsApp", icon: MessageCircle, extra: true },
     ],

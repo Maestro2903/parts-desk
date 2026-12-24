@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Money } from "@/components/shop/Money";
 import { PartPicker } from "@/components/shop/PartPicker";
 import { PartPhoto } from "@/components/PartPhoto";
 import { Status } from "@/components/shop/Status";
@@ -60,6 +61,8 @@ export function OrderSheet(props: {
   onCancel: (reason: string) => void;
   onAskAgain: () => void;
   onTakeOver: () => void;
+  /** Run a payment, handing over or bill step. */
+  onMoney: (change: (order: ShopOrder) => Promise<ShopOrder>) => void;
   /** Show the messages, on screens where they aren't already beside the order. */
   onWrite: () => void;
   onNext: (() => void) | null;
@@ -241,6 +244,12 @@ export function OrderSheet(props: {
               </p>
             </div>
           </div>
+          <Money
+            order={order}
+            busy={busy}
+            act={props.onMoney}
+            onCancel={() => setCancelling(true)}
+          />
         </article>
       </div>
 
@@ -362,8 +371,8 @@ export function OrderSheet(props: {
           <DialogHeader>
             <DialogTitle className="text-lg">Cancel order {order.order_no}?</DialogTitle>
             <DialogDescription>
-              Its parts go back in stock and the customer is told. This can't be undone. Choose a
-              reason for your records.
+              Its parts go back in stock and the customer is told. {refundNote(order)} This can't be
+              undone. Choose a reason for your records.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
@@ -385,6 +394,21 @@ export function OrderSheet(props: {
       </Dialog>
     </div>
   );
+}
+
+/** What cancelling does with money already paid. */
+function refundNote(order: ShopOrder) {
+  const paid = order.payments.filter((payment) => payment.status === "paid");
+  const sum = (online: boolean) =>
+    paid
+      .filter((payment) => (payment.method === "online") === online)
+      .reduce((total, payment) => total + payment.amount_paise, 0);
+  return [
+    sum(true) && `${rupees(sum(true))} is refunded through Razorpay.`,
+    sum(false) && `You give back ${rupees(sum(false))} yourself.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Every way to reach the customer about this order. */

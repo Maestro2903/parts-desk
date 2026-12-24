@@ -3,6 +3,7 @@ import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
 import { PhoneNumber } from "@/components/chat/PhoneNumber";
 import { Catalogue } from "@/components/Catalogue";
+import { BillLink } from "@/components/Bill";
 import { Status } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import { rupees, when, type Slip } from "@/lib/api";
@@ -116,7 +117,8 @@ function Orders(props: {
                   </Button>
                 )}
               </div>
-              {(order.status === "collecting" || order.status === "awaiting_approval") && (
+              <BillLink slip={order} />
+              {["collecting", "awaiting_approval", "confirmed"].includes(order.status) && (
                 <Cancel order={order} onCancel={props.onCancel} />
               )}
             </li>
@@ -152,7 +154,7 @@ function Orders(props: {
   );
 }
 
-/** Until the shop approves, the customer can still change their mind. */
+/** After they have paid or have the parts, this asks the shop instead. */
 function Cancel(props: { order: Slip; onCancel: (order: Slip) => Promise<void> }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -171,7 +173,11 @@ function Cancel(props: { order: Slip; onCancel: (order: Slip) => Promise<void> }
   }
   return (
     <div className="mt-2 space-y-2">
-      <p>Cancel order {props.order.order_no}?</p>
+      <p>
+        {props.order.pay_state === "paid" || props.order.bill_no
+          ? `Ask the shop to cancel order ${props.order.order_no}?`
+          : `Cancel order ${props.order.order_no}?`}
+      </p>
       {error && (
         <p role="alert" className="text-[0.8125rem] text-destructive">
           {error}
@@ -186,13 +192,14 @@ function Cancel(props: { order: Slip; onCancel: (order: Slip) => Promise<void> }
             setBusy(true);
             props
               .onCancel(props.order)
+              .then(() => setAsking(false))
               .catch((problem) =>
                 setError(problem instanceof Error ? problem.message : "Not cancelled. Try again."),
               )
               .finally(() => setBusy(false));
           }}
         >
-          Yes, cancel it
+          {props.order.pay_state === "paid" || props.order.bill_no ? "Ask them" : "Yes, cancel it"}
         </Button>
         <Button size="sm" variant="outline" onClick={() => setAsking(false)}>
           Keep it

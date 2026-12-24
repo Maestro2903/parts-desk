@@ -8,6 +8,7 @@ import { useApp } from "@/components/AppShell";
 import { SearchBox } from "@/components/Catalogue";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
+import { NEWS } from "@/components/shop/Money";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
 import { Status } from "@/components/shop/Status";
@@ -126,8 +127,8 @@ function OrdersDesk() {
             // Loading it also marks the reply as read.
             const latest = await loadOrder(reply.id).catch(() => null);
             if (latest && wanted.current === reply.id) setOpened(latest);
-          } else if (!told.current.has(reply.id)) {
-            toast(`${reply.customer_name} replied`, {
+          } else if (!told.current.has(reply.id + reply.news)) {
+            toast(NEWS[reply.news].told(reply.customer_name), {
               action: {
                 label: "Open",
                 onClick: () => {
@@ -138,7 +139,7 @@ function OrdersDesk() {
             });
           }
         }
-        told.current = new Set(found.replied.map((reply) => reply.id));
+        told.current = new Set(found.replied.map((reply) => reply.id + reply.news));
         if (status === "awaiting_approval" && !text && at === 1) {
           const seen = newest.current;
           const fresh = seen ? found.orders.filter((order) => order.created_at > seen) : [];
@@ -413,9 +414,9 @@ function OrdersDesk() {
                     <span className="text-right font-medium tabular-nums">
                       {rupees(order.total_paise)}
                     </span>
-                    {order.reply_waiting ? (
+                    {order.news || order.reply_waiting ? (
                       <span className="pt-0.5 text-[0.8125rem] font-semibold text-brand">
-                        Customer replied
+                        {NEWS[order.news ?? "replied"].label}
                       </span>
                     ) : (
                       order.needs_person &&
@@ -490,6 +491,7 @@ function OrdersDesk() {
                   })
                 }
                 onTakeOver={() => void act(takeOver)}
+                onMoney={(change) => void act(change)}
                 onWrite={() => setPane("side")}
                 onNext={tab === "awaiting_approval" && next ? () => void open(next.id) : null}
               />

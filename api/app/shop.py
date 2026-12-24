@@ -10,7 +10,8 @@ from .text import VEHICLES, script_language
 CODE = {"brakes": "BRK", "cables": "CBL", "engine": "ENG", "filters": "FLT", "drive": "DRV",
         "body": "BDY", "electrical": "ELC", "oils": "OIL", "tyres": "TYR"}
 LABELS = {"name": "name", "brand": "brand", "category": "category", "unit": "unit",
-          "min_stock": "low stock level", "location": "shelf", "notes": "notes"}
+          "min_stock": "low stock level", "location": "shelf", "notes": "notes",
+          "hsn": "HSN code", "gst_rate": "GST rate"}
 ADDS, TAKES = ("delivery", "returned"), ("damaged", "lost")
 
 
@@ -22,19 +23,20 @@ def list_parts(conn: Connection, staff: bool) -> list[dict]:
     """Staff also get archived parts and what each one costs. Nobody else may see those."""
     rows = conn.execute("""
         SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty, min_stock,
-               image, active, location, notes, cost_paise
+               image, active, location, notes, cost_paise, hsn, gst_rate::float AS gst_rate
         FROM parts WHERE active OR %s ORDER BY name, sku""", (staff,)).fetchall()
     return rows if staff else [_public(row) for row in rows]
 
 
 def _public(part: dict) -> dict:
-    return {k: v for k, v in part.items() if k not in ("location", "notes", "cost_paise")}
+    return {k: v for k, v in part.items()
+            if k not in ("location", "notes", "cost_paise", "hsn", "gst_rate")}
 
 
 def get_part(conn: Connection, part_id, staff: bool = True) -> dict | None:
     part = conn.execute("""
         SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty, min_stock,
-               image, active, location, notes, cost_paise
+               image, active, location, notes, cost_paise, hsn, gst_rate::float AS gst_rate
         FROM parts WHERE id = %s AND (active OR %s)""", (part_id, staff)).fetchone()
     return part if staff or not part else _public(part)
 
@@ -279,7 +281,8 @@ def import_parts(conn: Connection, staff_id, rows: list[dict], save: bool) -> li
 def add_part(conn: Connection, staff_id, name: str, category: str, price_paise: int,
              stock_qty: int, vehicles: list[str], names: list[str], brand: str = "Shop",
              unit: str = "piece", min_stock: int = 3, location: str = "", notes: str = "",
-             cost_paise: int | None = None) -> dict:
+             cost_paise: int | None = None, hsn: str | None = None,
+             gst_rate: float | None = None) -> dict:
     # A part for one bike carries the bike in its name, like the rest of the list.
     full = f"{name} - {VEHICLES[vehicles[0]][0]} {vehicles[0]}" if len(vehicles) == 1 else name
     _check_name(conn, full)
@@ -289,10 +292,10 @@ def add_part(conn: Connection, staff_id, name: str, category: str, price_paise: 
                         r"FROM parts WHERE sku ~ %s", (rf"^{code}-\d+$",)).fetchone()["n"]
     part_id = conn.execute("""
         INSERT INTO parts (sku, name, brand, category, unit, price_paise, cost_paise, stock_qty,
-                           demo_stock_qty, min_stock, location, notes)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                           demo_stock_qty, min_stock, location, notes, hsn, gst_rate)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (f"{code}-{last + 1}", full, brand, category, unit, price_paise, cost_paise, stock_qty,
-         stock_qty, min_stock, location, notes)).fetchone()["id"]
+         stock_qty, min_stock, location, notes, hsn or None, gst_rate)).fetchone()["id"]
     _set_vehicles(conn, part_id, vehicles)
     for alias in [name.split(" - ")[0], *names]:
         add_name(conn, part_id, alias)

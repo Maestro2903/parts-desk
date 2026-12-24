@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     # 360dialog's free test number: one phone, 25 replies. Used only while Meta's four are not set.
     whatsapp_sandbox_key: str = ""
 
+    # Razorpay's API keys. Without them customers can still pay by UPI ID or cash.
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    # Where customers order, pay and see bills.
+    chat_url: str = "https://metadesk-chat.vercel.app"
+
     # Alerts
     staff_url: str = "https://metadesk-app.vercel.app"
     alert_order_minutes: int = 30

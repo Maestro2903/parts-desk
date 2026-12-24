@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { rupees, type Slip } from "@/lib/api";
+import { rupees, type PayState, type Slip } from "@/lib/api";
 
 const NOTE: Record<Slip["status"], string> = {
   collecting: "Waiting for your answer",
@@ -8,6 +8,35 @@ const NOTE: Record<Slip["status"], string> = {
   rejected: "The shop couldn't take this order",
   cancelled: "Cancelled",
 };
+
+const PAID: Partial<Record<PayState, string>> = {
+  unpaid: "Not paid yet",
+  paid: "Paid",
+  refund_due: "The shop will return your money",
+  refunding: "Your money is on its way back",
+  refunded: "Your money was returned",
+};
+
+/** To the page where the order is paid and its bill is kept. */
+export function BillLink({ slip }: { slip: Slip }) {
+  if (!slip.token) return null;
+  const pay = slip.pay_state === "unpaid";
+  return (
+    <a
+      href={`/bill/${slip.token}`}
+      target="_blank"
+      rel="noreferrer"
+      className={cn(
+        "mt-3 flex h-10 w-full items-center justify-center rounded-md font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        pay
+          ? "bg-primary text-primary-foreground hover:bg-primary/90"
+          : "shadow-control hover:bg-accent",
+      )}
+    >
+      {pay ? "Pay now" : "See the bill"}
+    </a>
+  );
+}
 
 /** The order as a paper bill. It turns into the yellow customer copy once confirmed. */
 export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNode }) {
@@ -62,7 +91,7 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
         </div>
         <div className="mt-2.5 flex min-h-9 items-center justify-between gap-3">
           <p role="status" className={cn("text-[0.8125rem]", !done && "text-muted-foreground")}>
-            {NOTE[slip.status]}
+            {(slip.pay_state && PAID[slip.pay_state]) ?? NOTE[slip.status]}
           </p>
           {(done || slip.status === "rejected") && (
             <p

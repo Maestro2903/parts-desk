@@ -1,5 +1,7 @@
 """Receive a message once, process it once, and store the replies."""
 
+import hashlib
+import hmac
 import logging
 import threading
 import time
@@ -15,9 +17,11 @@ from .config import Settings
 from .extract import Extractor, Usage, rule_extract
 from .graph import GRAPH, Context
 from .matching import Embedder
+from .pay import Razorpay
 from .replies import order_confirmed, say
 from .shop import PartError
 from .text import normalise
+from .till import Till
 from .whatsapp import SendFailed, WhatsApp
 
 log = logging.getLogger("parts_desk")
@@ -36,19 +40,31 @@ CANCEL = {normalise(x) for x in (
     "कैंसल करो", "कैंसिल करो", "ऑर्डर कैंसल करो")}
 
 
+def webhook_secret(settings: Settings) -> str:
+    """Made from a secret the server already has, so there is one less key to look after."""
+    if not settings.proxy_secret:
+        return ""
+    return hmac.new(settings.proxy_secret.encode(), b"razorpay webhook",
+                    hashlib.sha256).hexdigest()[:32]
+
+
 class LimitReached(Exception):
     pass
 
 
 class Desk:
     def __init__(self, pool: ConnectionPool, settings: Settings, extract: Extractor,
-                 embed: Embedder | None = None, whatsapp: WhatsApp | None = None):
+                 embed: Embedder | None = None, whatsapp: WhatsApp | None = None,
+                 razorpay: Razorpay | None = None):
         self.pool, self.settings, self.extract, self.embed = pool, settings, extract, embed
         self.whatsapp = whatsapp or WhatsApp(settings)
         self.hear = media.Listener(settings) if settings.elevenlabs_api_key else None
         self.look = media.Looker(settings) if settings.anthropic_api_key else None
         self.sending = threading.Lock()
-        self.watch = Watch(pool, settings, self.whatsapp.sandbox)
+        self.till = Till(pool, settings, razorpay or Razorpay(
+            settings.razorpay_key_id, settings.razorpay_key_secret, webhook_secret(settings)),
+            self._tell)
+        self.watch = Watch(pool, settings, self.whatsapp.sandbox, also=self.till.sweep)
 
     # Receiving
 
@@ -184,20 +200,33 @@ class Desk:
                              "WHERE created_at > now() - interval '1 day'").fetchone()["n"]
         return self.extract if calls < self.settings.model_calls_per_day else rule_extract
 
-    @staticmethod
-    def _for_a_person(conn: Connection, message: dict, customer: dict) -> dict | None:
+    def _withdraw(self, conn: Connection, order_id, customer_id) -> bool:
+        """Cancel for the customer. False if staff have to decide."""
+        closed = self.till.close_for_customer(order_id)
+        orders.lock(conn, order_id)
+        if not closed or conn.execute("SELECT 1 FROM payments WHERE order_id = %s "
+                                      "AND status = 'open'", (order_id,)).fetchone():
+            conn.execute("UPDATE orders SET news = 'cancel_asked' WHERE id = %s", (order_id,))
+            orders.log_event(conn, order_id, "customer", "cancel_asked")
+            return False
+        return orders.withdraw(conn, order_id, customer_id)["status"] == "cancelled"
+
+    def _for_a_person(self, conn: Connection, message: dict, customer: dict) -> dict | None:
         """Handle a plain "cancel", and an answer to something staff wrote, without the agent."""
         if normalise(message["body"]) in CANCEL:
             open_orders = conn.execute("""
                 SELECT id, order_no FROM orders WHERE customer_id = %s
-                AND status IN ('collecting', 'awaiting_approval')""",
+                AND (status IN ('collecting', 'awaiting_approval') OR (status = 'confirmed'
+                     AND payable AND handed_over_at IS NULL
+                     AND approved_at > now() - interval '7 days'))""",
                 (customer["id"],)).fetchall()
             if len(open_orders) == 1:  # with more than one, staff ask which
                 order = open_orders[0]
-                orders.withdraw(conn, order["id"], customer["id"])
+                done = self._withdraw(conn, order["id"], customer["id"])
                 conn.execute("UPDATE messages SET order_id = %s WHERE id = %s",
                              (order["id"], message["id"]))
-                return {"reply": say("withdrawn", customer["language"], no=order["order_no"]),
+                return {"reply": say("withdrawn" if done else "cancel_asked",
+                                     customer["language"], no=order["order_no"]),
                         "order_id": order["id"], "lines_read": False}
         # Only the first message after staff wrote is an answer. Later ones are new requests.
         asked = conn.execute("""
@@ -299,6 +328,11 @@ class Desk:
                                 (order["customer_id"],)).fetchone()
         self._send(conn, customer, f"{order['status']}:{order['id']}", kind, body, order["id"])
 
+    def _tell(self, conn: Connection, order: dict, external_id: str, body: str) -> None:
+        customer = conn.execute("SELECT * FROM customers WHERE id = %s",
+                                (order["customer_id"],)).fetchone()
+        self._send(conn, customer, external_id, "text", body, order["id"])
+
     # WhatsApp
 
     def answer(self, message_ids: list) -> None:
@@ -356,7 +390,9 @@ class Desk:
     def approve(self, order_id, staff_id, version: int) -> dict:
         with self.pool.connection() as conn:
             order = orders.approve(conn, order_id, staff_id, version)
-            self._notify(conn, order, "confirmation", order_confirmed(order, order["language"]))
+            link = self.till.link(order) if self.till.can_pay(conn) else None
+            self._notify(conn, order, "confirmation",
+                         order_confirmed(order, order["language"], link))
             return order
 
     def reject(self, order_id, staff_id, version: int, reason: str) -> dict:
@@ -367,11 +403,12 @@ class Desk:
             return order
 
     def cancel(self, order_id, staff_id, version: int, reason: str) -> dict:
-        with self.pool.connection() as conn:
+        def undo(conn: Connection) -> dict:
             order = orders.cancel(conn, order_id, staff_id, version, reason)
             self._notify(conn, order, "text",
                          say("cancelled", order["language"], no=order["order_no"]))
             return order
+        return self.till.cancel(order_id, undo)
 
     def write(self, order_id, staff_id, message_id, text: str) -> dict:
         """A person writes to the customer about an order."""
@@ -420,9 +457,11 @@ class Desk:
                                (order_no, customer["id"])).fetchone()
             if not row:
                 raise orders.OrderError("Order not found.")
-            order = orders.withdraw(conn, row["id"], customer["id"])
-            self._notify(conn, order, "text",
-                         say("withdrawn", order["language"], no=order["order_no"]))
+            done = self._withdraw(conn, row["id"], customer["id"])
+            order = orders.get_order(conn, row["id"])
+            self._tell(conn, order, f"{'cancelled' if done else 'asked'}:{order['id']}",
+                       say("withdrawn" if done else "cancel_asked", order["language"],
+                           no=order["order_no"]))
 
     def take_over(self, order_id, staff_id, version: int) -> dict:
         with self.pool.connection() as conn:

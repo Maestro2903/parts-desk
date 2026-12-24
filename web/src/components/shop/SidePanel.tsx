@@ -67,6 +67,7 @@ function Messages({ order, messages }: Opened) {
               )}
               <ChatLine
                 compact
+                linkMine
                 text={message.body}
                 media={
                   message.media && (
@@ -95,6 +96,16 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   submitted: () => "Drafted from the chat",
   flagged: (event) => event.after?.reason ?? "Marked for a look",
   edited: (event) => `Changed the order, now ${rupees(event.after?.total_paise ?? 0)}`,
+  cancel_asked: () => "Asked to cancel",
+  kept: () => "Kept the order",
+  says_paid: () => "Said they paid by UPI",
+  paid: (event) => `Paid ${rupees(event.after?.total_paise ?? 0)} ${event.after?.reason ?? ""}`,
+  handed_over: () => "Handed over the parts",
+  refund_sent: (event) => `Sent back ${rupees(event.after?.total_paise ?? 0)}`,
+  refunded: (event) =>
+    event.after?.reason
+      ? `Returned ${rupees(event.after.total_paise ?? 0)} ${event.after.reason}`
+      : "The refund arrived",
   taken_over: () => "Stopped waiting for the customer's answer",
   approved: () => "Approved",
   cancelled: (event) => `Cancelled, parts back in stock: ${event.after?.reason ?? "no reason"}`,
@@ -115,9 +126,9 @@ function History({ events }: { events: OrderEvent[] }) {
           <span
             className={cn(
               "relative mt-1.5 size-2 shrink-0 rounded-full bg-input",
-              event.action === "approved" && "bg-[#17966c]",
+              ["approved", "paid"].includes(event.action) && "bg-[#17966c]",
               event.action === "rejected" && "bg-[#d5453b]",
-              event.action === "flagged" && "bg-[#e29a1f]",
+              ["flagged", "cancel_asked", "says_paid"].includes(event.action) && "bg-[#e29a1f]",
             )}
             aria-hidden="true"
           />

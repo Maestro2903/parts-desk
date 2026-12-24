@@ -118,7 +118,8 @@ def get_order(conn: Connection, order_id) -> dict | None:
                c.channel = 'web' OR EXISTS (
                    SELECT 1 FROM messages m WHERE m.customer_id = c.id AND m.direction = 'in'
                    AND m.created_at > now() - interval '24 hours') AS can_write,
-               o.approved_at, o.created_at, o.updated_at,
+               o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.handed_over_at,
+               o.news, c.bill_to,
                (SELECT question FROM clarifications q WHERE q.order_id = o.id
                 AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question
         FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",  # noqa: S608
@@ -126,7 +127,35 @@ def get_order(conn: Connection, order_id) -> dict | None:
     if not order:
         return None
     notes = [r for r in order["person_reasons"] if not r.startswith(LINE_REASONS)]
-    return {**order, "notes": notes, "lines": get_lines(conn, order_id)}
+    return {**order, "notes": notes, "lines": get_lines(conn, order_id),
+            **money(conn, order)}
+
+
+def money(conn: Connection, order: dict) -> dict:
+    """What has been paid, what is owed, and the papers for it."""
+    payments = conn.execute("""
+        SELECT id::text, method, amount_paise, status, url, note, refund_error, created_at,
+               paid_at, refunded_at FROM payments
+        WHERE order_id = %s AND status <> 'closed' ORDER BY created_at""",
+        (order["id"],)).fetchall()
+    papers = {r["kind"]: r["number"] for r in conn.execute(
+        "SELECT kind, number FROM bills WHERE order_id = %s", (order["id"],))}
+    by = {s: [p for p in payments if p["status"] == s] for s in ("paid", "refunding", "refunded")}
+    state = None
+    if order["status"] == "confirmed" and order["payable"]:
+        state = "paid" if by["paid"] else "unpaid"
+    elif order["status"] == "cancelled":
+        state = ("refund_due" if by["paid"] else "refunding" if by["refunding"]
+                 else "refunded" if by["refunded"] else None)
+    return {"payments": [p for p in payments if p["status"] != "open"], "pay_state": state,
+            "bill_no": papers.get("bill"), "credit_no": papers.get("credit")}
+
+
+def lock(conn: Connection, order_id) -> dict:
+    order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id,)).fetchone()
+    if not order:
+        raise OrderError("Order not found.")
+    return order
 
 
 def snapshot(conn: Connection, order_id) -> dict:
@@ -181,7 +210,8 @@ def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
         raise OrderError("There isn't enough stock for this order.", "stock")
     _move_stock(conn, order_id, staff_id, -1, "sold")
     conn.execute("""
-        UPDATE orders SET status = 'confirmed', approved_by = %s, approved_at = now(),
+        UPDATE orders SET status = 'confirmed', payable = true, approved_by = %s,
+               approved_at = now(),
                version = version + 1, needs_person = false, updated_at = now() WHERE id = %s""",
         (staff_id, order_id))
     log_event(conn, order_id, f"staff:{staff_id}", "approved", before, snapshot(conn, order_id))
@@ -191,6 +221,11 @@ def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
 def cancel(conn: Connection, order_id, staff_id, version: int, reason: str) -> dict:
     """Undo a confirmed order and put its parts back in stock."""
     _lock_for_staff(conn, order_id, version, "confirmed")
+    conn.execute("UPDATE orders SET news = NULL WHERE id = %s", (order_id,))
+    return undo(conn, order_id, staff_id, f"staff:{staff_id}", reason)
+
+
+def undo(conn: Connection, order_id, staff_id, actor: str, reason: str) -> dict:
     conn.execute("""
         SELECT id FROM parts WHERE id IN (SELECT part_id FROM order_lines WHERE order_id = %s)
         ORDER BY id FOR UPDATE""", (order_id,))
@@ -199,7 +234,7 @@ def cancel(conn: Connection, order_id, staff_id, version: int, reason: str) -> d
     conn.execute("""
         UPDATE orders SET status = 'cancelled', person_reasons = ARRAY[%s::text],
                version = version + 1, updated_at = now() WHERE id = %s""", (reason, order_id))
-    log_event(conn, order_id, f"staff:{staff_id}", "cancelled", before, {"reason": reason})
+    log_event(conn, order_id, actor, "cancelled", before, {"reason": reason})
     return get_order(conn, order_id)
 
 
@@ -213,17 +248,31 @@ def take_over(conn: Connection, order_id, staff_id, version: int) -> dict:
 
 
 def withdraw(conn: Connection, order_id, customer_id) -> dict:
-    """The customer cancels their own order. Once it is approved, only staff can."""
+    """The customer cancels their own order.
+
+    It is free until they have paid, been billed or taken the parts. After that staff are asked,
+    and the order comes back unchanged.
+    """
     order = conn.execute("SELECT * FROM orders WHERE id = %s AND customer_id = %s FOR UPDATE",
                          (order_id, customer_id)).fetchone()
     if not order:
         raise OrderError("Order not found.")
+    if order["status"] == "confirmed":
+        now = get_order(conn, order_id)
+        if now["pay_state"] != "unpaid" or now["bill_no"] or now["handed_over_at"]:
+            if order["news"] != "cancel_asked":
+                log_event(conn, order_id, "customer", "cancel_asked")
+            conn.execute("UPDATE orders SET news = 'cancel_asked', updated_at = now() "
+                         "WHERE id = %s", (order_id,))
+            return now
+        conn.execute("UPDATE orders SET news = 'cancelled' WHERE id = %s", (order_id,))
+        return undo(conn, order_id, None, "customer", "Cancelled by the customer")
     if order["status"] not in ("collecting", "awaiting_approval"):
-        raise OrderError("The shop has already answered this order. Write to them to change it.")
+        raise OrderError("This order is already closed.")
     before = snapshot(conn, order_id)
     conn.execute("""
         UPDATE orders SET status = 'cancelled', needs_person = false,
-               person_reasons = ARRAY['Cancelled by the customer'],
+               person_reasons = ARRAY['Cancelled by the customer'], news = 'cancelled',
                version = version + 1, updated_at = now() WHERE id = %s""", (order_id,))
     log_event(conn, order_id, "customer", "cancelled", before,
               {"reason": "Cancelled by the customer"})

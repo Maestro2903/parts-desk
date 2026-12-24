@@ -7,7 +7,9 @@ import {
   Moon,
   Package,
   PanelLeft,
+  ReceiptText,
   Users,
+  Wallet,
 } from "lucide-react";
 import { toggleSidebar } from "@/components/AppShell";
 import { useTheme } from "next-themes";
@@ -39,7 +41,9 @@ export function CommandMenu(props: {
     { label: "Orders", icon: Inbox, href: "/shop" },
     { label: "Overview", icon: ChartNoAxesColumn, href: "/shop/overview" },
     { label: "Stock", icon: Package, href: "/shop/stock" },
+    { label: "Payments", icon: Wallet, href: "/shop/payments" },
     { label: "Customers", icon: Users, href: "/shop/customers" },
+    { label: "Bill setup", icon: ReceiptText, href: "/shop/billing" },
     { label: "Alerts", icon: Bell, href: "/shop/alerts" },
     { label: "WhatsApp", icon: MessageCircle, href: "/shop/whatsapp" },
   ];

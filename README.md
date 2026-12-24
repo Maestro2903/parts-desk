@@ -19,6 +19,7 @@ The shop, prices, stock and customers are all made up.
 | 4. Test set of 150 real messages | 210 made-up messages, scored below. Real ones are still needed |
 | 5. WhatsApp number, then photos | Text orders work on 360dialog's test number. Photos work in the web chat. A number for real customers still needs a Meta business account |
 | 6. Logs, alerts, results | Alerts work. Results below are from made-up messages |
+| 7. Payments and bills | Working with cash and UPI. Razorpay is tested against a stand-in only and needs keys |
 
 ## How a message becomes an order
 
@@ -47,6 +48,8 @@ Every other address is the staff side:
 - `/shop/alerts` lists what needs attention and sets up phone alerts.
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
   names customers use for it, and a history of every sale, delivery and change.
+- `/shop/payments` lists what is still to collect, what was paid and what must go back.
+- `/shop/billing` has the logo and details on the bills, GST, the UPI ID and the Razorpay setup, with a live preview.
 - `/shop/customers` lists who has ordered, how often and how much.
 - `/shop/whatsapp` shows whether WhatsApp is connected, and how to connect it.
 
@@ -128,10 +131,42 @@ worse from a real customer beside a road. Both models that ran are from ElevenLa
   The customer's next message goes to staff as the answer and never changes the order. Later messages are read as orders again.
 - **No answer.** Orders waiting on a question have their own tab. Staff can ask again, or finish the order themselves.
   An alert appears after 30 minutes of silence, and when a customer replies to staff.
-- **Cancelling.** Customers can cancel in the web chat, or by sending just "cancel", until the shop approves. After that only
-  staff can.
+- **Cancelling.** Customers can cancel in the web chat, or by sending just "cancel", until they pay, get a bill or collect the
+  parts. After that the shop is asked, and staff cancel the order or keep it.
 - **WhatsApp's 24 hours.** WhatsApp blocks messages to someone who last wrote over a day ago, so the box is replaced by a note
   to call them.
+
+## Payments and bills
+
+Approving an order sends the customer a link to its own page, `/bill/{token}` on the chat address. They pay there, and find
+the bill there afterwards, on screen and as a PDF. The long random token is the only key to that page.
+
+| Way to pay | Who confirms it |
+|---|---|
+| Razorpay link: UPI, card or net banking | Razorpay. The order turns to paid and the bill goes out by itself |
+| The shop's own UPI ID, by QR code or app | Staff, after checking their UPI app |
+| Cash, card machine or bank transfer | Staff, with "Mark as paid" |
+
+How money is kept right:
+
+- An order counts as paid only after a signed message from Razorpay, or after asking Razorpay directly. Coming back from the
+  payment page proves nothing. Open links are also checked every 5 minutes, in case a message was missed.
+- The amount comes from the database and must match exactly. The same event can arrive twice without effect.
+- Two taps on "Pay now" give one link. Taking cash or cancelling closes the link first, and stops if it was just paid.
+- Cancelling a paid order sends an online payment back once, however often it is retried. Staff hand back cash themselves.
+- Paying after the order was cancelled, or paying twice, is shown to staff with a button to return the money.
+
+Bills:
+
+- A bill is made at payment or when the parts are handed over, whichever comes first, and never changes after that.
+  Cancelling later makes a credit note.
+- Numbers such as `PD/26-27/0001` have no gaps and start again each April.
+- The title follows the shop's GST setting: bill, tax invoice or bill of supply. Prices include GST, and tax is worked out from
+  them. GST rates and HSN codes are the shop's to check with an accountant.
+- A GST bill of ₹50,000 or more waits for the customer's name and address.
+
+To turn on Razorpay, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`, then add the webhook address and secret shown on
+`/shop/billing`. Set `CHAT_URL` if the chat address changes.
 
 ## Results on made-up messages
 
@@ -186,6 +221,7 @@ cd web && pnpm check && pnpm build
 
 - Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
 - "Both mirrors" is treated as unclear and asked about.
+- Razorpay has only been tested with a stand-in. Part payments, delivery charges and discounts aren't supported.
 - Everyone on the staff shares one password, so the history can't tell people apart.
 - Tamil and Hindi replies need a check by a native speaker.
 - The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

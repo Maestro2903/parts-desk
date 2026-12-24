@@ -1,0 +1,229 @@
+"""Bills: shop details, tax, numbering, and the copy each bill keeps.
+
+Rules followed: CGST Rules 46 (tax invoice), 49 (bill of supply) and 53(1A) (credit note).
+Prices in the shop include GST, so tax is worked out from the price and never added to it.
+"""
+
+import hashlib
+import io
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
+
+from PIL import Image
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+
+from .orders import PHONE, OrderError, get_lines
+from .pay import is_upi_id
+from .photos import _open
+
+IST = timezone(timedelta(hours=5, minutes=30))
+NEEDS_ADDRESS_PAISE = 50_000_00
+STATES = {
+    "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
+    "05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
+    "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur",
+    "15": "Mizoram", "16": "Tripura", "17": "Meghalaya", "18": "Assam", "19": "West Bengal",
+    "20": "Jharkhand", "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh",
+    "24": "Gujarat", "26": "Dadra and Nagar Haveli and Daman and Diu", "27": "Maharashtra",
+    "29": "Karnataka", "30": "Goa", "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu",
+    "34": "Puducherry", "35": "Andaman and Nicobar Islands", "36": "Telangana",
+    "37": "Andhra Pradesh", "38": "Ladakh"}
+TITLES = {"none": "Bill", "regular": "Tax Invoice", "composition": "Bill of Supply"}
+ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def is_gstin(text: str) -> bool:
+    """The right shape, a real state, and a last character that matches the rest."""
+    if not re.fullmatch(r"\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]", text):
+        return False
+    total = 0
+    for place, letter in enumerate(text[:14]):
+        product = ALPHABET.index(letter) * (1 + place % 2)
+        total += product // 36 + product % 36
+    return text[:2] in STATES and ALPHABET[-total % 36] == text[14]
+
+
+# The shop
+
+def profile(conn: Connection) -> dict:
+    row = conn.execute("SELECT * FROM shop_profile").fetchone()
+    del row["id"]
+    return {**row, "gst_rate": float(row["gst_rate"])}
+
+
+def save_profile(conn: Connection, new: dict) -> dict:
+    if new["upi_id"] and not is_upi_id(new["upi_id"]):
+        raise OrderError("That UPI ID isn't right. It looks like name@bank.")
+    if new["tax_mode"] != "none":
+        if not is_gstin(new["gstin"]):
+            raise OrderError("That GSTIN isn't right. Check each letter and number.")
+        if new["gstin"][:2] != new["state"]:
+            raise OrderError(f"That GSTIN belongs to {STATES[new['gstin'][:2]]}. "
+                             "Choose the same state.")
+        if not new["address"]:
+            raise OrderError("A GST bill needs the shop's address.")
+    conn.execute("""
+        UPDATE shop_profile SET name = %(name)s, address = %(address)s, state = %(state)s,
+            phone = %(phone)s, email = %(email)s, tax_mode = %(tax_mode)s, gstin = %(gstin)s,
+            gst_rate = %(gst_rate)s, hsn = %(hsn)s, prefix = %(prefix)s, footer = %(footer)s,
+            upi_id = %(upi_id)s""", new)
+    return profile(conn)
+
+
+def save_logo(conn: Connection, data: bytes | None) -> dict:
+    """Old logos are kept, because old bills still show them."""
+    version = None
+    if data:
+        picture: Image.Image = _open(data)
+        picture.thumbnail((600, 600))
+        out = io.BytesIO()
+        picture.save(out, "PNG", optimize=True)
+        version = hashlib.sha256(out.getvalue()).hexdigest()[:16]
+        conn.execute("INSERT INTO shop_logos (version, image) VALUES (%s, %s) "
+                     "ON CONFLICT DO NOTHING", (version, out.getvalue()))
+    conn.execute("UPDATE shop_profile SET logo = %s", (version,))
+    return profile(conn)
+
+
+def logo(conn: Connection, version: str | None) -> bytes | None:
+    row = conn.execute("SELECT image FROM shop_logos WHERE version = %s", (version,)).fetchone()
+    return bytes(row["image"]) if row else None
+
+
+# Tax and numbers
+
+def split_tax(total: int, rate, same_state: bool) -> dict:
+    """The tax inside a price. The parts always add up to the price exactly."""
+    rate = Decimal(str(rate))
+    tax = total - int((Decimal(total) * 100 / (100 + rate)).quantize(Decimal(1), ROUND_HALF_UP))
+    if not same_state:
+        return {"taxable": total - tax, "cgst": 0, "sgst": 0, "igst": tax}
+    half = tax // 2  # the two halves must be equal
+    return {"taxable": total - 2 * half, "cgst": half, "sgst": half, "igst": 0}
+
+
+def year_of(when: datetime) -> str:
+    """The financial year, April to March: 26-27."""
+    day = when.astimezone(IST)
+    start = day.year - (day.month < 4)
+    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
+
+
+def _number(conn: Connection, kind: str, prefix: str, now: datetime) -> str:
+    """The next number, with no gaps: if the bill isn't saved, neither is the count."""
+    year = year_of(now)
+    last = conn.execute("""
+        INSERT INTO bill_counters (kind, year, last) VALUES (%s, %s, 1)
+        ON CONFLICT (kind, year) DO UPDATE SET last = bill_counters.last + 1 RETURNING last""",
+        (kind, year)).fetchone()["last"]
+    return f"{prefix}{'-C' if kind == 'credit' else ''}/{year}/{last:04d}"
+
+
+# Bills
+
+def _data(shop: dict, order_no: int, to: dict, lines: list[dict]) -> dict:
+    mode = shop["tax_mode"]
+    state = to.get("state") or shop["state"]
+    rows = []
+    for line in lines:
+        row = {"name": line["name"], "qty": line["qty"], "unit": line["unit"],
+               "price_paise": line["price_paise"], "total_paise": line["total_paise"],
+               "hsn": "" if mode == "none" else line["hsn"] or shop["hsn"]}
+        if mode == "regular":
+            rate = shop["gst_rate"] if line["gst_rate"] is None else float(line["gst_rate"])
+            row |= {"rate": rate, **split_tax(row["total_paise"], rate, state == shop["state"])}
+        rows.append(row)
+    data = {"title": TITLES[mode], "tax_mode": mode, "order_no": order_no,
+            "shop": {k: shop[k] for k in ("name", "address", "phone", "email", "gstin", "footer",
+                                          "logo")} | {"state": STATES[shop["state"]],
+                                                      "state_code": shop["state"]},
+            "to": {**to, "state_code": state, "state": STATES[state]},
+            "lines": rows, "total_paise": sum(r["total_paise"] for r in rows)}
+    if mode == "none":
+        data["shop"]["gstin"] = ""
+    if mode == "regular":
+        data |= {k: sum(r[k] for r in rows) for k in ("taxable", "cgst", "sgst", "igst")}
+    return data
+
+
+def _for_order(conn: Connection, order_id) -> dict:
+    order = conn.execute(f"""
+        SELECT o.order_no, o.total_paise, c.name, c.channel, c.bill_to, {PHONE} AS phone
+        FROM orders o JOIN customers c ON c.id = o.customer_id
+        WHERE o.id = %s""", (order_id,)).fetchone()  # noqa: S608
+    tax = {r["id"]: r for r in conn.execute("""
+        SELECT p.id::text, p.hsn, p.gst_rate FROM parts p
+        JOIN order_lines l ON l.part_id = p.id WHERE l.order_id = %s""", (order_id,))}
+    to = {"name": order["bill_to"].get("name") or order["name"], "phone": order["phone"] or "",
+          "address": order["bill_to"].get("address", ""),
+          "gstin": order["bill_to"].get("gstin", ""), "state": order["bill_to"].get("state", "")}
+    return _data(profile(conn), order["order_no"], to, [
+        {"name": x["part_name"], "qty": x["qty"], "unit": x["unit"],
+         "price_paise": x["unit_price_paise"], "total_paise": x["line_total_paise"],
+         "hsn": tax[x["part_id"]]["hsn"], "gst_rate": tax[x["part_id"]]["gst_rate"]}
+        for x in get_lines(conn, order_id)])
+
+
+def missing(conn: Connection, order: dict) -> str | None:
+    """Why this order can't be billed yet, or None."""
+    shop = profile(conn)
+    if (shop["tax_mode"] != "none" and order["total_paise"] >= NEEDS_ADDRESS_PAISE
+            and not (order["bill_to"].get("address") and order["bill_to"].get("name"))):
+        return "A GST bill of ₹50,000 or more needs the customer's name and address."
+    return None
+
+
+def issue(conn: Connection, order_id) -> dict:
+    """Make the bill, or return the one already made."""
+    order = conn.execute("""
+        SELECT o.*, c.bill_to FROM orders o JOIN customers c ON c.id = o.customer_id
+        WHERE o.id = %s FOR UPDATE OF o""", (order_id,)).fetchone()
+    old = find(conn, order_id)
+    if old:
+        return old
+    if order["status"] != "confirmed" or not order["payable"]:
+        raise OrderError("Only an approved order can be billed.")
+    if reason := missing(conn, order):
+        raise OrderError(reason, "bill_details")
+    data = _for_order(conn, order_id)
+    return _save(conn, order_id, "bill", profile(conn)["prefix"], data)
+
+
+def credit(conn: Connection, order_id) -> dict | None:
+    """Undo a bill. The bill itself stays as it was."""
+    bill = find(conn, order_id)
+    if not bill or find(conn, order_id, "credit"):
+        return None
+    data = {**bill["data"], "title": "Credit Note",
+            "against": {"number": bill["number"], "date": bill["data"]["date"]}}
+    return _save(conn, order_id, "credit", bill["number"].split("/")[0], data)
+
+
+def _save(conn: Connection, order_id, kind: str, prefix: str, data: dict) -> dict:
+    now = datetime.now(IST)
+    number = _number(conn, kind, prefix, now)
+    conn.execute("INSERT INTO bills (order_id, kind, number, total_paise, data) "
+                 "VALUES (%s, %s, %s, %s, %s)",
+                 (order_id, kind, number, data["total_paise"],
+                  Jsonb({**data, "number": number, "date": now.isoformat(timespec="seconds")})))
+    return find(conn, order_id, kind)
+
+
+def find(conn: Connection, order_id, kind: str = "bill") -> dict | None:
+    return conn.execute("SELECT id::text, number, kind, total_paise, data, created_at FROM bills "
+                        "WHERE order_id = %s AND kind = %s", (order_id, kind)).fetchone()
+
+
+def sample(shop: dict) -> dict:
+    """What the next bill would look like, for the setup page."""
+    now = datetime.now(IST)
+    to = {"name": "Kumar Auto Works", "phone": "+919876543210", "address": "", "gstin": "",
+          "state": ""}
+    lines = [{"name": "Front Brake Pad - Bajaj Pulsar 150", "qty": 2, "unit": "set",
+              "price_paise": 32000, "total_paise": 64000, "hsn": None, "gst_rate": None},
+             {"name": "Air Filter - Honda Activa 6G", "qty": 1, "unit": "piece",
+              "price_paise": 24500, "total_paise": 24500, "hsn": None, "gst_rate": None}]
+    return {**_data(shop, 1024, to, lines), "number": f"{shop['prefix']}/{year_of(now)}/0001",
+            "date": now.isoformat(timespec="seconds")}

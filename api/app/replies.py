@@ -77,6 +77,30 @@ T = {
         "ta": "மன்னிக்கவும், அந்த மெசேஜைப் படிக்க முடியவில்லை. "
               "சில நிமிடங்களில் மீண்டும் அனுப்புங்கள்.",
         "hi": "माफ़ कीजिए, वह मैसेज पढ़ा नहीं जा सका। कुछ मिनट बाद फिर भेजिए।"},
+    "pay": {
+        "en": "Pay {total} here: {link}", "ta": "{total} இங்கே செலுத்தலாம்: {link}",
+        "hi": "{total} यहाँ चुकाएँ: {link}"},
+    "paid": {
+        "en": "We received {total} for order #{no}. Thank you.",
+        "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. நன்றி.",
+        "hi": "ऑर्डर #{no} के लिए {total} मिल गए। धन्यवाद।"},
+    "bill": {"en": "Your bill: {link}", "ta": "உங்கள் பில்: {link}", "hi": "आपका बिल: {link}"},
+    "handed_over": {
+        "en": "Your parts for order #{no} have been handed over.",
+        "ta": "ஆர்டர் #{no} பாகங்கள் கொடுக்கப்பட்டன.",
+        "hi": "ऑर्डर #{no} के पार्ट दे दिए गए हैं।"},
+    "refund_started": {
+        "en": "{total} is being sent back to you. Banks usually take a few working days.",
+        "ta": "{total} உங்களுக்குத் திருப்பி அனுப்பப்படுகிறது. வங்கிக்கு சில நாட்கள் ஆகலாம்.",
+        "hi": "{total} आपको वापस भेजे जा रहे हैं। बैंक में कुछ दिन लग सकते हैं।"},
+    "refunded": {
+        "en": "{total} for order #{no} has been returned.",
+        "ta": "ஆர்டர் #{no}-க்கான {total} திருப்பித் தரப்பட்டது.",
+        "hi": "ऑर्डर #{no} के {total} वापस कर दिए गए हैं।"},
+    "cancel_asked": {
+        "en": "I've asked the shop to cancel order #{no}. They will write to you here.",
+        "ta": "ஆர்டர் #{no}-ஐ ரத்து செய்ய கடையிடம் கேட்டிருக்கிறேன். இங்கே பதில் தருவார்கள்.",
+        "hi": "दुकान से ऑर्डर #{no} रद्द करने को कहा है। वे यहीं जवाब देंगे।"},
     "passed_on": {
         "en": "Thanks. I've passed that to the shop.",
         "ta": "நன்றி. அதை கடைக்கு சொல்லிவிட்டேன்.",
@@ -136,7 +160,9 @@ def order_sent(order: dict, language: str) -> str:
     return text + "\n" + say("sent", language, no=order["order_no"])
 
 
-def order_confirmed(order: dict, language: str) -> str:
+def order_confirmed(order: dict, language: str, link: str | None = None) -> str:
+    total = rupees(order["total_paise"])
+    pay = [say("pay", language, total=total, link=link)] if link else []
     return "\n".join([say("confirmed", language, no=order["order_no"]),
                       order_lines(order, language),
-                      say("total", language, total=rupees(order["total_paise"]))])
+                      say("total", language, total=total), *pay])

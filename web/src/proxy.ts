@@ -19,13 +19,23 @@ export function proxy(request: NextRequest) {
   if (request.headers.get("host") === CHAT_HOST) {
     if (path === "/") return NextResponse.rewrite(new URL(`/chat${search}`, request.url));
     if (path === "/chat") return go(`/${search}`);
-    return under(path, "/api/chat", "/api/parts", "/api/ready", "/api/whatsapp")
+    return under(
+      path,
+      "/bill",
+      "/api/bill",
+      "/api/chat",
+      "/api/logo",
+      "/api/parts",
+      "/api/razorpay",
+      "/api/ready",
+      "/api/whatsapp",
+    )
       ? NextResponse.next()
       : missing();
   }
 
   if (path === "/chat") return NextResponse.redirect(CHAT_URL);
-  if (under(path, "/api/chat")) return missing();
+  if (under(path, "/api/chat", "/api/bill", "/bill")) return missing();
   const signedIn = request.cookies.has(STAFF_COOKIE);
   if (path === "/") return go(signedIn ? "/shop" : "/login");
   if (path === "/login" && signedIn) return go("/shop");
