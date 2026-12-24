@@ -105,6 +105,9 @@ function List() {
                   Customer
                 </th>
                 <th scope="col" className={`${HEAD} hidden text-left sm:table-cell`}>
+                  Phone
+                </th>
+                <th scope="col" className={`${HEAD} hidden text-left sm:table-cell`}>
                   Writes in
                 </th>
                 <th scope="col" className={`${HEAD} text-right`}>
@@ -136,6 +139,9 @@ function List() {
                     >
                       {customer.name}
                     </button>
+                  </td>
+                  <td className="hidden text-muted-foreground sm:table-cell">
+                    {customer.phone ?? "None"}
                   </td>
                   <td className="hidden text-muted-foreground sm:table-cell">
                     {LANGUAGE[customer.language]}
@@ -177,6 +183,14 @@ function Orders({ customer }: { customer: Customer }) {
           {customer.orders} {customer.orders === 1 ? "order" : "orders"},{" "}
           {rupees(customer.spent_paise)} spent. Writes in {LANGUAGE[customer.language]}.
         </SheetDescription>
+        {customer.phone && (
+          <a
+            href={`tel:${customer.phone}`}
+            className="w-fit rounded font-medium text-brand tabular-nums underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Call {customer.phone}
+          </a>
+        )}
       </SheetHeader>
       {failed ? (
         <p role="alert" className="p-5">

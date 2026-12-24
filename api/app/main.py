@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -35,6 +36,20 @@ log = logging.getLogger("parts_desk")
 class NewMessage(BaseModel):
     id: UUID
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+def as_phone(text: str) -> str:
+    """A number people can call. Ten digits are taken as Indian."""
+    digits = re.sub(r"[\s().-]", "", text)
+    if re.fullmatch(r"0?[6-9]\d{9}", digits):
+        return "+91" + digits[-10:]
+    if re.fullmatch(r"\+[1-9]\d{7,14}", digits):
+        return digits
+    raise ValueError("not a phone number")
+
+
+class Contact(BaseModel):
+    phone: Annotated[str, StringConstraints(max_length=30)]
 
 
 class Decision(BaseModel):
@@ -295,14 +310,15 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         with d.pool.connection() as conn:
             rows = conn.execute("""
                 SELECT m.seq, m.external_id, m.direction, m.kind, m.body, m.options, m.status,
-                       m.created_at, m.order_id::text,
+                       m.created_at, m.order_id::text, m.staff_id IS NOT NULL AS staff,
                        EXISTS (SELECT 1 FROM message_media f WHERE f.message_id = m.id) AS media
                 FROM messages m WHERE m.customer_id = %s AND m.seq > %s ORDER BY m.seq LIMIT 200""",
                 (customer["id"], after)).fetchall()
             recent = conn.execute("SELECT id::text FROM orders WHERE customer_id = %s "
                                   "ORDER BY order_no DESC LIMIT 10", (customer["id"],)).fetchall()
             slips = {o["id"]: public_slip(orders.get_order(conn, o["id"])) for o in recent}
-        return {"messages": rows, "orders": slips, "slip": next(iter(slips.values()), None)}
+        return {"messages": rows, "orders": slips, "slip": next(iter(slips.values()), None),
+                "phone": customer["phone"]}
 
     @app.get("/api/chat/messages")
     def read_messages(d: DeskDep, customer: Customer, after: int = 0):
@@ -311,6 +327,22 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.post("/api/chat/messages")
     def send_message(message: NewMessage, d: DeskDep, customer: Customer, after: int = 0):
         return answered(d, customer, after, str(message.id), message.text)
+
+    @app.post("/api/chat/phone")
+    def leave_number(body: Contact, d: DeskDep, customer: Customer, after: int = 0):
+        try:
+            phone = as_phone(body.phone) if body.phone.strip() else None
+        except ValueError as error:
+            raise HTTPException(409, "Enter a 10-digit mobile number, or one that starts with + "
+                                     "and the country code.") from error
+        with d.pool.connection() as conn:
+            conn.execute("UPDATE customers SET phone = %s WHERE id = %s", (phone, customer["id"]))
+        return conversation(d, {**customer, "phone": phone}, after)
+
+    @app.post("/api/chat/orders/{order_no}/cancel")
+    def cancel_own(order_no: int, d: DeskDep, customer: Customer, after: int = 0):
+        d.withdraw(customer, order_no)
+        return conversation(d, customer, after)
 
     @app.post("/api/chat/media/{message_id}")
     async def send_media(message_id: UUID, request: Request, d: DeskDep, customer: Customer,
@@ -558,7 +590,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     @app.get("/api/staff/orders")
     def list_orders(d: DeskDep, user: Staff,
-                    status: Literal["awaiting_approval", "confirmed", "rejected"]
+                    status: Literal["awaiting_approval", "collecting", "confirmed", "rejected"]
                     = "awaiting_approval",
                     search: Annotated[str, Query(max_length=60)] = "",
                     page: Annotated[int, Query(ge=1, le=10000)] = 1,
@@ -571,30 +603,40 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             counts = conn.execute("""
                 SELECT CASE status WHEN 'cancelled' THEN 'rejected' ELSE status END AS status,
                        count(*) AS n FROM orders GROUP BY 1""").fetchall()
-            rows = conn.execute("""
+            rows = conn.execute(f"""
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
+                       o.reply_waiting,
                        o.total_paise, o.created_at, o.approved_at, count(*) OVER () AS found,
                        (SELECT array_agg(coalesce(p.name, l.raw_text) ORDER BY l.position)
                         FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                         WHERE l.order_id = o.id) AS items
                 FROM orders o JOIN customers c ON c.id = o.customer_id
                 WHERE o.status = ANY(%(s)s)
-                  AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s OR EXISTS (
+                  AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s
+                      OR {orders.PHONE} LIKE %(q)s OR EXISTS (
                       SELECT 1 FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                       WHERE l.order_id = o.id AND (p.name ILIKE %(q)s OR l.raw_text ILIKE %(q)s)))
                 ORDER BY o.created_at DESC, o.order_no DESC
-                LIMIT %(n)s OFFSET %(skip)s""", scope).fetchall()
+                LIMIT %(n)s OFFSET %(skip)s""", scope).fetchall()  # noqa: S608
+            replied = conn.execute("""
+                SELECT o.id::text, c.name AS customer_name
+                FROM orders o JOIN customers c ON c.id = o.customer_id
+                WHERE o.reply_waiting ORDER BY o.updated_at DESC LIMIT 20""").fetchall()
         total = rows[0]["found"] if rows else 0
-        return {"orders": rows, "total": total, "counts": {r["status"]: r["n"] for r in counts}}
+        return {"orders": rows, "total": total, "counts": {r["status"]: r["n"] for r in counts},
+                "replied": replied}
 
     @app.get("/api/staff/orders/{order_id}")
     def one_order(order_id: OrderId, d: DeskDep):
         with d.pool.connection() as conn:
+            conn.execute("UPDATE orders SET reply_waiting = false WHERE id = %s "
+                         "AND reply_waiting", (order_id,))
             order = orders.get_order(conn, order_id)
             chat = conn.execute("""
                 SELECT * FROM (
                     SELECT seq, external_id, direction, kind, body, options, status, created_at,
                            CASE WHEN direction = 'out' THEN error END AS problem,
+                           staff_id IS NOT NULL AS staff,
                            coalesce(order_id = %(o)s, false) AS about_this_order,
                            EXISTS (SELECT 1 FROM message_media f
                                    WHERE f.message_id = messages.id) AS media
@@ -602,7 +644,8 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 ORDER BY seq""", {"o": order_id, "c": order["customer_id"]}).fetchall()
             events = conn.execute("""
                 SELECT e.id, e.action, e.created_at, e.after,
-                       coalesce(s.name, 'Parts Desk') AS actor
+                       CASE e.actor WHEN 'customer' THEN 'Customer'
+                            ELSE coalesce(s.name, 'Parts Desk') END AS actor
                 FROM order_events e LEFT JOIN staff s ON e.actor = 'staff:' || s.id::text
                 WHERE e.order_id = %s ORDER BY e.id""", (order_id,)).fetchall()
         return {"order": order, "messages": chat, "events": events}
@@ -611,6 +654,23 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         """Send now, so staff see at once if WhatsApp refused. A slow network retries after."""
         if not d.deliver():
             later.add_task(d.answer, [])
+
+    @app.post("/api/staff/orders/{order_id}/message")
+    def write(order_id: OrderId, body: NewMessage, d: DeskDep, user: Staff,
+              later: BackgroundTasks):
+        order = d.write(order_id, user.id, body.id, body.text)
+        tell(d, later)
+        return order
+
+    @app.post("/api/staff/orders/{order_id}/ask-again")
+    def ask_again(order_id: OrderId, d: DeskDep, later: BackgroundTasks):
+        order = d.ask_again(order_id)
+        tell(d, later)
+        return order
+
+    @app.post("/api/staff/orders/{order_id}/take-over")
+    def take_over(order_id: OrderId, body: Decision, d: DeskDep, user: Staff):
+        return d.take_over(order_id, user.id, body.version)
 
     @app.post("/api/staff/orders/{order_id}/approve")
     def approve(order_id: OrderId, body: Decision, d: DeskDep, user: Staff,

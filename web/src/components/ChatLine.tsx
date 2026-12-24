@@ -8,6 +8,8 @@ export function ChatLine(props: {
   /** The voice note or photo this text was read from. */
   media?: React.ReactNode;
   mine: boolean;
+  /** Who wrote it, when that isn't clear from the side it is on. */
+  by?: string;
   first?: boolean;
   last?: boolean;
   time?: string;
@@ -30,6 +32,7 @@ export function ChatLine(props: {
           !last && "mb-0",
         )}
       >
+        {props.by && <span className="block text-xs font-semibold text-brand">{props.by}</span>}
         {props.media}
         {props.text}
         <span className="float-right mt-1.5 ml-3 flex items-center gap-1 text-[0.6875rem] leading-none text-muted-foreground tabular-nums">

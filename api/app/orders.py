@@ -4,6 +4,11 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 MAX_QTY = 100
+UNANSWERED = "The customer hasn't answered the question"
+
+# A number staff can call: the WhatsApp number itself, or one a web customer left.
+PHONE = """CASE WHEN c.channel = 'whatsapp' AND c.external_id ~ '^[0-9]{8,15}$'
+                THEN '+' || c.external_id ELSE c.phone END"""
 
 
 # Reasons that describe one line. They are worked out again whenever the lines change.
@@ -104,11 +109,19 @@ def get_lines(conn: Connection, order_id) -> list[dict]:
 
 
 def get_order(conn: Connection, order_id) -> dict | None:
-    order = conn.execute("""
+    # PHONE is fixed text from this file.
+    order = conn.execute(f"""
         SELECT o.id::text, o.order_no, o.customer_id::text, c.name AS customer_name, c.channel,
-               c.language, o.status, o.needs_person, o.person_reasons, o.total_paise, o.version,
-               o.approved_at, o.created_at, o.updated_at
-        FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",
+               {PHONE} AS customer_phone, c.language, o.status, o.needs_person,
+               o.person_reasons, o.total_paise, o.version,
+               -- WhatsApp only lets a shop write within a day of the customer's last message.
+               c.channel = 'web' OR EXISTS (
+                   SELECT 1 FROM messages m WHERE m.customer_id = c.id AND m.direction = 'in'
+                   AND m.created_at > now() - interval '24 hours') AS can_write,
+               o.approved_at, o.created_at, o.updated_at,
+               (SELECT question FROM clarifications q WHERE q.order_id = o.id
+                AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question
+        FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",  # noqa: S608
         (order_id,)).fetchone()
     if not order:
         return None
@@ -124,11 +137,11 @@ def snapshot(conn: Connection, order_id) -> dict:
 
 
 def _lock_for_staff(conn: Connection, order_id, version: int,
-                    status: str = "awaiting_approval") -> dict:
+                    *status: str) -> dict:
     order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id,)).fetchone()
     if not order:
         raise OrderError("Order not found.")
-    if order["status"] != status:
+    if order["status"] not in (status or ("awaiting_approval",)):
         raise OrderError(f"This order is {order['status'].replace('_', ' ')}, so it can't change.")
     if order["version"] != version:
         raise OrderError("This order changed since you opened it. Check it again.", "stale")
@@ -190,8 +203,35 @@ def cancel(conn: Connection, order_id, staff_id, version: int, reason: str) -> d
     return get_order(conn, order_id)
 
 
+def take_over(conn: Connection, order_id, staff_id, version: int) -> dict:
+    """Stop waiting for the customer's answer, so staff can finish the order themselves."""
+    order = _lock_for_staff(conn, order_id, version, "collecting")
+    submit(conn, order_id, [*order["person_reasons"], UNANSWERED])
+    conn.execute("UPDATE orders SET version = version + 1 WHERE id = %s", (order_id,))
+    log_event(conn, order_id, f"staff:{staff_id}", "taken_over")
+    return get_order(conn, order_id)
+
+
+def withdraw(conn: Connection, order_id, customer_id) -> dict:
+    """The customer cancels their own order. Once it is approved, only staff can."""
+    order = conn.execute("SELECT * FROM orders WHERE id = %s AND customer_id = %s FOR UPDATE",
+                         (order_id, customer_id)).fetchone()
+    if not order:
+        raise OrderError("Order not found.")
+    if order["status"] not in ("collecting", "awaiting_approval"):
+        raise OrderError("The shop has already answered this order. Write to them to change it.")
+    before = snapshot(conn, order_id)
+    conn.execute("""
+        UPDATE orders SET status = 'cancelled', needs_person = false,
+               person_reasons = ARRAY['Cancelled by the customer'],
+               version = version + 1, updated_at = now() WHERE id = %s""", (order_id,))
+    log_event(conn, order_id, "customer", "cancelled", before,
+              {"reason": "Cancelled by the customer"})
+    return get_order(conn, order_id)
+
+
 def reject(conn: Connection, order_id, staff_id, version: int, reason: str) -> dict:
-    _lock_for_staff(conn, order_id, version)
+    _lock_for_staff(conn, order_id, version, "awaiting_approval", "collecting")
     before = snapshot(conn, order_id)
     conn.execute("""
         UPDATE orders SET status = 'rejected', person_reasons = ARRAY[%s::text],

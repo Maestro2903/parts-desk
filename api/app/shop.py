@@ -4,6 +4,7 @@ import re
 
 from psycopg import Connection, sql
 
+from .orders import PHONE
 from .text import VEHICLES, script_language
 
 CODE = {"brakes": "BRK", "cables": "CBL", "engine": "ENG", "filters": "FLT", "drive": "DRV",
@@ -316,14 +317,15 @@ def remove_name(conn: Connection, part_id, name_id: int) -> None:
 
 
 def customers(conn: Connection, search: str, page: int, size: int) -> dict:
-    rows = conn.execute("""
-        SELECT c.id::text, c.name, c.language, count(o.id) AS orders,
+    rows = conn.execute(f"""
+        SELECT c.id::text, c.name, {PHONE} AS phone, c.language, count(o.id) AS orders,
                coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed'), 0)::bigint
                    AS spent_paise,
                max(o.created_at) AS last_order, count(*) OVER () AS found
         FROM customers c JOIN orders o ON o.customer_id = c.id AND o.status <> 'collecting'
-        WHERE c.name ILIKE %(q)s GROUP BY c.id ORDER BY last_order DESC, c.id
-        LIMIT %(n)s OFFSET %(skip)s""",
+        WHERE c.name ILIKE %(q)s OR {PHONE} LIKE %(q)s
+        GROUP BY c.id ORDER BY last_order DESC, c.id
+        LIMIT %(n)s OFFSET %(skip)s""",  # noqa: S608
         {"q": like(search), "n": size, "skip": (page - 1) * size}).fetchall()
     return {"customers": rows, "total": rows[0]["found"] if rows else 0}
 

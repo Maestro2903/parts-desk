@@ -120,6 +120,19 @@ read a day (`media_per_day`).
 This is a small first test. The orders were a clear computer voice, and the hints include words from those orders, so expect
 worse from a real customer beside a road. Both models that ran are from ElevenLabs.
 
+## Reaching the customer
+
+- **Phone number.** WhatsApp customers are reached on their own number. Web chat customers can leave one, change it or remove
+  it. Staff see it on the order, with buttons to call or open WhatsApp.
+- **Writing to them.** Staff can write under an order's messages, or pick a ready-made question in the customer's language.
+  The customer's next message goes to staff as the answer and never changes the order. Later messages are read as orders again.
+- **No answer.** Orders waiting on a question have their own tab. Staff can ask again, or finish the order themselves.
+  An alert appears after 30 minutes of silence, and when a customer replies to staff.
+- **Cancelling.** Customers can cancel in the web chat, or by sending just "cancel", until the shop approves. After that only
+  staff can.
+- **WhatsApp's 24 hours.** WhatsApp blocks messages to someone who last wrote over a day ago, so the box is replaced by a note
+  to call them.
+
 ## Results on made-up messages
 
 No real customer messages have been tested yet. These were written for this project, in English, Tamil and Hindi, in both

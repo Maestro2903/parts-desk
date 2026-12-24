@@ -50,6 +50,31 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
             f"Not answered for over {settings.alert_order_minutes} minutes. "
             f"The oldest is order {late['oldest']}.", mark=late["newest"])
 
+    silent = conn.execute("""
+        SELECT count(*) AS n, max(o.order_no) AS newest,
+               (array_agg(o.id::text ORDER BY o.order_no DESC))[1] AS id
+        FROM orders o WHERE o.status = 'collecting'
+          AND o.created_at > now() - interval '2 days' AND NOT EXISTS (
+            SELECT 1 FROM messages m WHERE m.order_id = o.id
+            AND m.created_at > now() - make_interval(mins => %s))""",
+        (settings.alert_order_minutes,)).fetchone()
+    if silent["n"]:
+        one = silent["n"] == 1
+        add("silent", f"{silent['n']} {'customer has' if one else 'customers have'} not answered",
+            "The agent asked about their order over "
+            f"{settings.alert_order_minutes} minutes ago. Ask again or call them.",
+            f"/shop?order={silent['id']}", silent["newest"])
+    replied = conn.execute("""
+        SELECT count(*) AS n, max(m.seq) AS newest,
+               (array_agg(o.id::text ORDER BY m.seq DESC))[1] AS id
+        FROM orders o CROSS JOIN LATERAL (
+            SELECT max(seq) AS seq FROM messages WHERE order_id = o.id AND direction = 'in') m
+        WHERE o.reply_waiting""").fetchone()
+    if replied["n"]:
+        add("replied", f"{replied['n']} {'customer' if replied['n'] == 1 else 'customers'} "
+            "replied to you", "Open the order to read it.", f"/shop?order={replied['id']}",
+            replied["newest"])
+
     lost = conn.execute("""
         SELECT count(*) FILTER (WHERE direction = 'in') AS unread,
                max(seq) FILTER (WHERE direction = 'in') AS unread_mark,
@@ -134,7 +159,8 @@ class Watch:
                     INSERT INTO alerts (kind, title, detail, link, mark)
                     VALUES (%(kind)s, %(title)s, %(detail)s, %(link)s, %(mark)s)
                     ON CONFLICT (kind) WHERE ended_at IS NULL DO UPDATE SET
-                        title = excluded.title, detail = excluded.detail, mark = excluded.mark""",
+                        title = excluded.title, detail = excluded.detail, link = excluded.link,
+                        mark = excluded.mark""",
                     alert)
             conn.execute("DELETE FROM alerts WHERE ended_at < now() - interval '30 days'")
             topic = self.topic(conn)

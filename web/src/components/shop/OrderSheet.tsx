@@ -1,7 +1,8 @@
 import NumberFlow from "@number-flow/react";
 import { cn } from "cn";
-import { Minus, Plus, TriangleAlert, X } from "lucide-react";
+import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { PartPicker } from "@/components/shop/PartPicker";
 import { PartPhoto } from "@/components/PartPhoto";
 import { Status } from "@/components/shop/Status";
@@ -21,6 +22,7 @@ const REASONS = [
   "Out of stock",
   "We don't sell this part",
   "Customer cancelled",
+  "Customer didn't reply",
   "Can't read the order",
 ];
 
@@ -56,11 +58,16 @@ export function OrderSheet(props: {
   onApprove: () => void;
   onDecline: (reason: string) => void;
   onCancel: (reason: string) => void;
+  onAskAgain: () => void;
+  onTakeOver: () => void;
+  /** Show the messages, on screens where they aren't already beside the order. */
+  onWrite: () => void;
   onNext: (() => void) | null;
 }) {
   const [cancelling, setCancelling] = useState(false);
   const { order, busy } = props;
   const open = order.status === "awaiting_approval";
+  const silent = order.status === "collecting";
   const edits = order.lines.map(asEdit);
   const change = (index: number, patch: Partial<LineEdit>) =>
     props.onSave(edits.map((edit, i) => (i === index ? { ...edit, ...patch } : edit)));
@@ -81,6 +88,16 @@ export function OrderSheet(props: {
           <p className="mt-1 text-muted-foreground">
             {order.customer_name}, {when(order.created_at)}. Writes in {LANGUAGE[order.language]}.
           </p>
+          <Contact order={order} onWrite={props.onWrite} />
+
+          {silent && (
+            <div className="mt-5 rounded-xl bg-muted px-4 py-3">
+              <h3 className="font-semibold">Waiting for the customer to answer</h3>
+              {order.question && (
+                <p className="mt-0.5 leading-relaxed whitespace-pre-line">{order.question}</p>
+              )}
+            </div>
+          )}
 
           {open && order.notes.length > 0 && (
             <div className="mt-5 flex gap-3 rounded-xl bg-look-soft px-4 py-3 text-look">
@@ -161,7 +178,7 @@ export function OrderSheet(props: {
                         {line.part_id
                           ? open
                             ? `${rupees(line.unit_price_paise ?? 0)} each, ${line.stock_qty ? `${line.stock_qty} in stock` : "out of stock"}`
-                            : `${line.qty} x ${rupees(line.unit_price_paise ?? 0)}`
+                            : `${line.qty ?? "?"} x ${rupees(line.unit_price_paise ?? 0)}`
                           : ""}
                       </p>
                       {open && (
@@ -237,6 +254,7 @@ export function OrderSheet(props: {
             )}
           >
             {props.error ??
+              (silent ? "Ask once more, or finish the order yourself after a call." : null) ??
               (props.undelivered && !open
                 ? `The customer hasn't been told. ${props.undelivered} Call them instead.`
                 : null) ??
@@ -248,7 +266,28 @@ export function OrderSheet(props: {
                     ? `Cancelled: ${order.notes.join(", ")}. The parts are back in stock and the customer has been told.`
                     : `Declined: ${order.notes.join(", ")}. The customer has been told.`)}
           </p>
-          {open ? (
+          {silent ? (
+            <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => props.setDeclining(true)}
+                className="h-10"
+              >
+                Decline
+              </Button>
+              <Button variant="outline" disabled={busy} onClick={props.onTakeOver} className="h-10">
+                Finish it myself
+              </Button>
+              <Button
+                disabled={busy || !order.can_write}
+                onClick={props.onAskAgain}
+                className="h-10 flex-1 px-5 sm:flex-none"
+              >
+                Ask again
+              </Button>
+            </div>
+          ) : open ? (
             <div className="flex w-full gap-2 sm:w-auto">
               <Button
                 variant="outline"
@@ -344,6 +383,50 @@ export function OrderSheet(props: {
           </div>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+/** Every way to reach the customer about this order. */
+function Contact({ order, onWrite }: { order: ShopOrder; onWrite: () => void }) {
+  const phone = order.customer_phone;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      {phone ? (
+        <>
+          <Button variant="outline" size="sm" asChild>
+            <a href={`tel:${phone}`}>
+              <Phone aria-hidden="true" />
+              <span className="sr-only">Call</span>
+              <span className="tabular-nums">{phone}</span>
+            </a>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Copy number"
+            onClick={() =>
+              void navigator.clipboard.writeText(phone).then(
+                () => toast("Number copied"),
+                () => toast("Couldn't copy the number"),
+              )
+            }
+          >
+            <Copy aria-hidden="true" />
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <a href={`https://wa.me/${phone.slice(1)}`} target="_blank" rel="noreferrer">
+              <MessageCircle aria-hidden="true" />
+              Open in WhatsApp
+            </a>
+          </Button>
+        </>
+      ) : (
+        <p className="text-[0.8125rem] text-muted-foreground">They haven't left a phone number.</p>
+      )}
+      <Button variant="outline" size="sm" onClick={onWrite} className="xl:hidden">
+        Write to them
+      </Button>
     </div>
   );
 }

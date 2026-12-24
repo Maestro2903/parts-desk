@@ -2,10 +2,11 @@ import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
 import { ChatLine } from "@/components/ChatLine";
 import type { Opened } from "@/components/shop/OrdersPage";
+import { Reply } from "@/components/shop/Reply";
 import { MediaView } from "@/components/MediaView";
 import { loadCustomerMedia, rupees, when, type OrderEvent } from "@/lib/api";
 
-export function SidePanel(props: Opened) {
+export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
   const [view, setView] = useState<"messages" | "history">("messages");
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col">
@@ -29,7 +30,14 @@ export function SidePanel(props: Opened) {
           </button>
         ))}
       </div>
-      {view === "messages" ? <Messages {...props} /> : <History events={props.events} />}
+      {view === "messages" ? (
+        <>
+          <Messages {...props} />
+          <Reply key={props.order.id} order={props.order} onSent={props.onSent} />
+        </>
+      ) : (
+        <History events={props.events} />
+      )}
     </section>
   );
 }
@@ -69,6 +77,7 @@ function Messages({ order, messages }: Opened) {
                   )
                 }
                 mine={message.direction === "out"}
+                by={message.staff ? "Shop staff" : undefined}
                 first={first}
                 time={message.created_at}
                 read={message.status !== "failed"}
@@ -86,6 +95,7 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   submitted: () => "Drafted from the chat",
   flagged: (event) => event.after?.reason ?? "Marked for a look",
   edited: (event) => `Changed the order, now ${rupees(event.after?.total_paise ?? 0)}`,
+  taken_over: () => "Stopped waiting for the customer's answer",
   approved: () => "Approved",
   cancelled: (event) => `Cancelled, parts back in stock: ${event.after?.reason ?? "no reason"}`,
   rejected: (event) => `Declined: ${event.after?.reason ?? "no reason"}`,

@@ -32,11 +32,13 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import {
   ApiError,
+  cancelOwnOrder,
   forgetChat,
   hasChat,
   loadAbilities,
   loadOwnMedia,
   readMessages,
+  savePhone,
   sendMedia,
   sendMessage,
   type ChatMessage,
@@ -60,6 +62,7 @@ type Pending = { id: string; text: string; file?: Blob; error: string | null };
 /** The summary the shop's reply carries. The bill shows the same lines, so only the rest is text. */
 const isSummary = (message: ChatMessage) =>
   message.direction === "out" &&
+  !message.staff &&
   message.order_id !== null &&
   (message.kind === "confirmation" || (message.kind === "text" && message.body.includes("\n\n")));
 
@@ -79,6 +82,7 @@ const dayName = (iso: string) => {
 export default function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [orders, setOrders] = useState<Record<string, Slip>>({});
+  const [phone, setPhone] = useState<string | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [slow, setSlow] = useState(false);
@@ -99,6 +103,7 @@ export default function Chat() {
   const merge = useCallback((found: Conversation) => {
     setSlip(found.slip);
     setOrders(found.orders);
+    setPhone(found.phone);
     setMessages((now) => {
       const known = new Set(now.map((message) => message.seq));
       const all = [...now, ...found.messages.filter((message) => !known.has(message.seq))];
@@ -128,8 +133,9 @@ export default function Chat() {
     }
   }, [refresh]);
 
-  // Look for the shop's answer only while one is expected and the page is open.
-  const waiting = slip?.status === "awaiting_approval";
+  // Look for the shop's messages for 15 minutes after anything new, and when they come back.
+  const newest = messages.at(-1)?.seq;
+  const waiting = slip !== null && Date.now() - Date.parse(slip.created_at) < 3 * 86_400_000;
   useEffect(() => {
     if (!waiting) return;
     const started = Date.now();
@@ -142,7 +148,7 @@ export default function Chat() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [waiting, refresh]);
+  }, [waiting, newest, refresh]);
 
   useEffect(() => {
     setSlow(false);
@@ -203,6 +209,7 @@ export default function Chat() {
     lastSeq.current = 0;
     setMessages([]);
     setOrders({});
+    setPhone(null);
     setSlip(null);
     setPending(null);
     setLoadError(null);
@@ -220,7 +227,8 @@ export default function Chat() {
 
   const open = (next: Tab) => {
     setTab(next);
-    setSheet(true);
+    // On a wide screen the panel is already beside the chat.
+    if (!window.matchMedia("(min-width: 64rem)").matches) setSheet(true);
   };
   const panel = (
     <ShopPanel
@@ -229,6 +237,9 @@ export default function Chat() {
       orders={Object.values(orders).sort((a, b) => b.order_no - a.order_no)}
       onPart={(name) => write(`${name} x 1`)}
       onRepeat={repeat}
+      onCancel={async (order) => merge(await cancelOwnOrder(lastSeq.current, order.order_no))}
+      phone={phone}
+      onPhone={async (number) => merge(await savePhone(lastSeq.current, number))}
       onStartAgain={startAgain}
     />
   );
@@ -347,6 +358,7 @@ export default function Chat() {
                                 )
                               }
                               mine={mine}
+                              by={message.staff ? "From the shop" : undefined}
                               first={first}
                               last={messages[index + 1]?.direction !== message.direction}
                               time={message.created_at}
@@ -441,6 +453,16 @@ export default function Chat() {
             )}
 
             {slip?.status === "collecting" && <SoFar slip={slip} />}
+            {slip?.status === "awaiting_approval" && !phone && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t px-4 py-1.5 text-[0.8125rem]">
+                <p className="text-muted-foreground">
+                  Leave a number if the shop may call you about this order.
+                </p>
+                <Button size="sm" variant="outline" onClick={() => open("orders")}>
+                  Add number
+                </Button>
+              </div>
+            )}
 
             <form
               className="shrink-0 border-t p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3"

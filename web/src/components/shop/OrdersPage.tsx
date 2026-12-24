@@ -16,12 +16,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   ApiError,
   approveOrder,
+  askAgain,
   cancelOrder,
   declineOrder,
   loadOrder,
   loadQueue,
   rupees,
   saveLines,
+  takeOver,
   when,
   type LineEdit,
   type OrderEvent,
@@ -32,7 +34,16 @@ import {
 } from "@/lib/api";
 
 const TABS: { id: OrderStatus; label: string; empty: string }[] = [
-  { id: "awaiting_approval", label: "To approve", empty: "You're all caught up." },
+  {
+    id: "awaiting_approval",
+    label: "To approve",
+    empty: "You're all caught up.",
+  },
+  {
+    id: "collecting",
+    label: "No answer",
+    empty: "Nobody is keeping you waiting.",
+  },
   { id: "confirmed", label: "Confirmed", empty: "No confirmed orders yet." },
   { id: "rejected", label: "Declined", empty: "No declined orders." },
 ];
@@ -71,6 +82,8 @@ function OrdersDesk() {
   const working = useRef(false);
   const asked = useRef(0);
   const newest = useRef<string | null>(null);
+  // Replies already announced, so each one is mentioned once.
+  const told = useRef(new Set<string>());
   const searchInput = useRef<HTMLInputElement>(null);
 
   const open = useCallback(async (id: string | null) => {
@@ -108,6 +121,24 @@ function OrdersDesk() {
         setQueue(found);
         setQueueError(null);
         setWaiting(found.counts.awaiting_approval ?? 0);
+        for (const reply of found.replied) {
+          if (reply.id === wanted.current) {
+            // Loading it also marks the reply as read.
+            const latest = await loadOrder(reply.id).catch(() => null);
+            if (latest && wanted.current === reply.id) setOpened(latest);
+          } else if (!told.current.has(reply.id)) {
+            toast(`${reply.customer_name} replied`, {
+              action: {
+                label: "Open",
+                onClick: () => {
+                  setPane("order");
+                  void open(reply.id);
+                },
+              },
+            });
+          }
+        }
+        told.current = new Set(found.replied.map((reply) => reply.id));
         if (status === "awaiting_approval" && !text && at === 1) {
           const seen = newest.current;
           const fresh = seen ? found.orders.filter((order) => order.created_at > seen) : [];
@@ -183,6 +214,14 @@ function OrdersDesk() {
     if (found) void open(found.orders[0]?.id ?? null);
   };
 
+  /** An order staff take over moves to another tab, so go there with it. */
+  const follow = (order: ShopOrder) => {
+    if (tab === "collecting" && order.status === "awaiting_approval") {
+      setTab("awaiting_approval");
+      void refresh("awaiting_approval", search, 1);
+    } else void refresh(tab, search, page);
+  };
+
   /** Run one change on the open order. If it went stale, load the latest and say why. */
   const act = async (change: (order: ShopOrder) => Promise<ShopOrder>) => {
     if (!opened || working.current) return;
@@ -190,13 +229,15 @@ function OrdersDesk() {
     working.current = true;
     setBusy(true);
     setError(null);
+    let now = order;
     const reload = async () => {
       const latest = await loadOrder(order.id).catch(() => null);
       if (latest && wanted.current === order.id) setOpened(latest);
     };
     try {
       const next = await change(order);
-      setOpened((now) => (now?.order.id === next.id ? { ...now, order: next } : now));
+      now = next;
+      setOpened((was) => (was?.order.id === next.id ? { ...was, order: next } : was));
       await reload();
       if (next.status !== order.status) reloadParts();
     } catch (problem) {
@@ -210,7 +251,7 @@ function OrdersDesk() {
     } finally {
       working.current = false;
       setBusy(false);
-      void refresh(tab, search, page);
+      follow(now);
     }
   };
 
@@ -223,6 +264,14 @@ function OrdersDesk() {
   const at = orders.findIndex((order) => order.id === selected);
   const next = orders.find((order) => order.id !== selected);
   const approve = () => void act(approveOrder);
+  const sent = async () => {
+    if (!opened) return;
+    const id = opened.order.id;
+    setError(null);
+    const latest = await loadOrder(id).catch(() => null);
+    if (latest && wanted.current === id) setOpened(latest);
+    if (latest) follow(latest.order);
+  };
 
   // Shortcuts: arrows or J/K move, Cmd+Enter approves, D declines, / searches.
   const onKey = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -258,7 +307,7 @@ function OrdersDesk() {
   }, [selected]);
 
   return (
-    <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)_21rem]">
+    <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)_21rem]">
       <section
         aria-label="Orders"
         className={cn(
@@ -278,7 +327,7 @@ function OrdersDesk() {
           />
         </div>
         <div
-          className="mt-2 flex shrink-0 gap-3.5 border-b px-4 lg:gap-3 lg:px-3.5"
+          className="mt-2 flex shrink-0 gap-3.5 overflow-x-auto overflow-y-hidden border-b px-4 [scrollbar-width:none] lg:gap-3 lg:px-3.5"
           role="group"
           aria-label="Show orders"
         >
@@ -296,7 +345,7 @@ function OrdersDesk() {
                 )}
               >
                 {item.label}
-                {count > 0 && (
+                {count > 0 && ["awaiting_approval", "collecting"].includes(item.id) && (
                   <span className="ml-1 font-normal text-muted-foreground tabular-nums">
                     {count}
                   </span>
@@ -364,10 +413,17 @@ function OrdersDesk() {
                     <span className="text-right font-medium tabular-nums">
                       {rupees(order.total_paise)}
                     </span>
-                    {order.needs_person && order.status === "awaiting_approval" && (
-                      <span className="pt-0.5">
-                        <Status status={order.status} look plain />
+                    {order.reply_waiting ? (
+                      <span className="pt-0.5 text-[0.8125rem] font-semibold text-brand">
+                        Customer replied
                       </span>
+                    ) : (
+                      order.needs_person &&
+                      order.status === "awaiting_approval" && (
+                        <span className="pt-0.5">
+                          <Status status={order.status} look plain />
+                        </span>
+                      )
                     )}
                   </button>
                 </li>
@@ -426,12 +482,21 @@ function OrdersDesk() {
                 onApprove={approve}
                 onDecline={(reason) => void act((order) => declineOrder(order, reason))}
                 onCancel={(reason) => void act((order) => cancelOrder(order, reason))}
+                onAskAgain={() =>
+                  void act(async (order) => {
+                    const next = await askAgain(order);
+                    toast("Asked again");
+                    return next;
+                  })
+                }
+                onTakeOver={() => void act(takeOver)}
+                onWrite={() => setPane("side")}
                 onNext={tab === "awaiting_approval" && next ? () => void open(next.id) : null}
               />
             </div>
             {pane === "side" && (
               <div className="flex min-h-0 flex-1 xl:hidden">
-                <SidePanel {...opened} />
+                <SidePanel {...opened} onSent={sent} />
               </div>
             )}
           </>
@@ -456,7 +521,7 @@ function OrdersDesk() {
       </main>
 
       <aside aria-label="Messages and history" className="hidden h-full min-h-0 border-l xl:flex">
-        {opened && <SidePanel {...opened} />}
+        {opened && <SidePanel {...opened} onSent={sent} />}
       </aside>
     </div>
   );

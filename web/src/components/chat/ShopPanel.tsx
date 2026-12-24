@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
+import { PhoneNumber } from "@/components/chat/PhoneNumber";
 import { Catalogue } from "@/components/Catalogue";
 import { Status } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,9 @@ export function ShopPanel(props: {
   orders: Slip[];
   onPart: (name: string) => void;
   onRepeat: (order: Slip) => void;
+  onCancel: (order: Slip) => Promise<void>;
+  phone: string | null;
+  onPhone: (phone: string) => Promise<void>;
   onStartAgain: () => void;
 }) {
   const { tab, orders } = props;
@@ -57,6 +61,9 @@ export function ShopPanel(props: {
 function Orders(props: {
   orders: Slip[];
   onRepeat: (order: Slip) => void;
+  onCancel: (order: Slip) => Promise<void>;
+  phone: string | null;
+  onPhone: (phone: string) => Promise<void>;
   onStartAgain: () => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -69,6 +76,7 @@ function Orders(props: {
   }
   return (
     <div className="scrollbar-thin h-full overflow-y-auto px-4 pb-4">
+      <PhoneNumber phone={props.phone} onSave={props.onPhone} />
       <ul className="divide-y border-y">
         {props.orders.map((order) => {
           const total = order.lines.reduce((sum, line) => sum + (line.line_total_paise ?? 0), 0);
@@ -108,6 +116,9 @@ function Orders(props: {
                   </Button>
                 )}
               </div>
+              {(order.status === "collecting" || order.status === "awaiting_approval") && (
+                <Cancel order={order} onCancel={props.onCancel} />
+              )}
             </li>
           );
         })}
@@ -137,6 +148,56 @@ function Orders(props: {
           Start a new chat
         </Button>
       )}
+    </div>
+  );
+}
+
+/** Until the shop approves, the customer can still change their mind. */
+function Cancel(props: { order: Slip; onCancel: (order: Slip) => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!asking) {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="mt-1 -ml-2.5 text-muted-foreground"
+        onClick={() => setAsking(true)}
+      >
+        Cancel order
+      </Button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      <p>Cancel order {props.order.order_no}?</p>
+      {error && (
+        <p role="alert" className="text-[0.8125rem] text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            props
+              .onCancel(props.order)
+              .catch((problem) =>
+                setError(problem instanceof Error ? problem.message : "Not cancelled. Try again."),
+              )
+              .finally(() => setBusy(false));
+          }}
+        >
+          Yes, cancel it
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setAsking(false)}>
+          Keep it
+        </Button>
+      </div>
     </div>
   );
 }

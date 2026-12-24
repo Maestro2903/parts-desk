@@ -8,6 +8,8 @@ export type ChatMessage = {
   status: string;
   created_at: string;
   order_id: string | null;
+  /** Written by a person at the shop, not the agent. */
+  staff: boolean;
   /** There is a voice note or photo to open. */
   media: boolean;
 };
@@ -33,6 +35,7 @@ export type Conversation = {
   messages: ChatMessage[];
   orders: Record<string, Slip>;
   slip: Slip | null;
+  phone: string | null;
 };
 
 export type Part = {
@@ -57,7 +60,8 @@ export type Part = {
 export type Category =
   "brakes" | "cables" | "engine" | "filters" | "drive" | "body" | "electrical" | "oils" | "tyres";
 
-export type OrderStatus = "awaiting_approval" | "confirmed" | "rejected" | "cancelled";
+export type OrderStatus =
+  "awaiting_approval" | "collecting" | "confirmed" | "rejected" | "cancelled";
 
 export type QueueOrder = {
   id: string;
@@ -65,6 +69,8 @@ export type QueueOrder = {
   customer_name: string;
   status: OrderStatus;
   needs_person: boolean;
+  /** The customer answered staff, and nobody has opened the order since. */
+  reply_waiting: boolean;
   total_paise: number;
   created_at: string;
   items: string[] | null;
@@ -73,7 +79,9 @@ export type QueueOrder = {
 export type Queue = {
   orders: QueueOrder[];
   total: number;
-  counts: Partial<Record<OrderStatus | "collecting", number>>;
+  counts: Partial<Record<OrderStatus, number>>;
+  /** Orders in any tab whose customer answered staff, until someone opens them. */
+  replied: { id: string; customer_name: string }[];
 };
 
 export type ShopLine = {
@@ -97,6 +105,12 @@ export type ShopOrder = {
   id: string;
   order_no: number;
   customer_name: string;
+  channel: "web" | "whatsapp";
+  customer_phone: string | null;
+  /** False once WhatsApp's 24 hours are over. */
+  can_write: boolean;
+  /** What the agent asked and nobody has answered. */
+  question: string | null;
   language: "en" | "ta" | "hi";
   status: OrderStatus;
   needs_person: boolean;
@@ -110,7 +124,7 @@ export type ShopOrder = {
 export type ShopMessage = ChatMessage & { about_this_order: boolean; problem: string | null };
 export type OrderEvent = {
   id: number;
-  action: "submitted" | "flagged" | "edited" | "approved" | "rejected" | "cancelled";
+  action: "submitted" | "flagged" | "edited" | "approved" | "rejected" | "cancelled" | "taken_over";
   actor: string;
   created_at: string;
   after: { reason?: string; total_paise?: number } | null;
@@ -196,6 +210,7 @@ export type ImportResult = {
 export type Customer = {
   id: string;
   name: string;
+  phone: string | null;
   language: "en" | "ta" | "hi";
   orders: number;
   spent_paise: number;
@@ -293,6 +308,13 @@ export const sendMedia = (after: number, id: string, file: Blob) =>
     body: file,
     headers: { "Content-Type": file.type },
   });
+export const savePhone = (after: number, phone: string) =>
+  talk(`phone?after=${after}`, {
+    method: "POST",
+    body: JSON.stringify({ phone }),
+  });
+export const cancelOwnOrder = (after: number, orderNo: number) =>
+  talk(`orders/${orderNo}/cancel?after=${after}`, { method: "POST" });
 export const loadOwnMedia = async (seq: number) => (await chat(`media/${seq}`)).blob();
 /** What this shop can read, apart from typing. Asking also wakes a sleeping server. */
 export const loadAbilities = () => call<{ voice: boolean; photos: boolean }>("/api/ready");
@@ -382,6 +404,14 @@ export const cancelOrder = (order: ShopOrder, reason: string) =>
   shop<ShopOrder>(`orders/${order.id}/cancel`, "POST", { version: order.version, reason });
 export const loadOrder = (id: string) =>
   shop<{ order: ShopOrder; messages: ShopMessage[]; events: OrderEvent[] }>(`orders/${id}`);
+export const writeToCustomer = (orderId: string, id: string, text: string) =>
+  shop<ShopOrder>(`orders/${orderId}/message`, "POST", { id, text });
+export const askAgain = (order: ShopOrder) =>
+  shop<ShopOrder>(`orders/${order.id}/ask-again`, "POST");
+export const takeOver = (order: ShopOrder) =>
+  shop<ShopOrder>(`orders/${order.id}/take-over`, "POST", {
+    version: order.version,
+  });
 export const saveLines = (order: ShopOrder, lines: LineEdit[]) =>
   shop<ShopOrder>(`orders/${order.id}/lines`, "PUT", { version: order.version, lines });
 export const approveOrder = (order: ShopOrder) =>

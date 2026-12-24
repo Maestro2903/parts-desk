@@ -3,6 +3,7 @@ import type { OrderStatus } from "@/lib/api";
 
 const LOOK = {
   awaiting_approval: ["To approve", "bg-[#3b82f6]"],
+  collecting: ["No answer yet", "bg-[#8b5cf6]"],
   confirmed: ["Confirmed", "bg-[#17966c]"],
   rejected: ["Declined", "bg-[#d5453b]"],
   cancelled: ["Cancelled", "bg-input"],

@@ -3,7 +3,7 @@
 import logging
 import threading
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -17,6 +17,7 @@ from .graph import GRAPH, Context
 from .matching import Embedder
 from .replies import order_confirmed, say
 from .shop import PartError
+from .text import normalise
 from .whatsapp import SendFailed, WhatsApp
 
 log = logging.getLogger("parts_desk")
@@ -24,6 +25,15 @@ MAX_ATTEMPTS = 3
 # Speech and photos are misread more often than typing, so staff always check them.
 HEARD = {"voice": "From a voice note, so listen to it before you approve",
          "image": "From a photo, so look at it before you approve"}
+
+
+# Only a message that is nothing but this cancels an order. Anything longer goes to staff.
+CANCEL = {normalise(x) for x in (
+    "cancel", "cancel order", "order cancel", "cancel it", "cancel my order", "cancel the order",
+    "cancel this order", "please cancel", "cancel please", "cancel pannunga", "cancel pannu",
+    "order cancel pannunga", "cancel karo", "cancel kar do", "order cancel karo", "ரத்து",
+    "ரத்து செய்யுங்கள்", "கேன்சல்", "கேன்சல் பண்ணுங்க", "रद्द करो", "रद्द कर दो", "कैंसल", "कैंसिल",
+    "कैंसल करो", "कैंसिल करो", "ऑर्डर कैंसल करो")}
 
 
 class LimitReached(Exception):
@@ -119,7 +129,7 @@ class Desk:
                 spoken = message["kind"] != "text"
                 problem = self._open(conn, message) if spoken else None
                 if not problem:
-                    result = GRAPH.invoke(
+                    result = self._for_a_person(conn, message, customer) or GRAPH.invoke(
                         {"message": message, "customer": customer},
                         context=Context(conn, self._extractor(conn), self.embed,
                                         lambda usage: self._record(message_id, usage)))
@@ -127,7 +137,7 @@ class Desk:
                     result = {"reply": say(problem, customer["language"])}
                 order_id = result.get("order_id")
                 if spoken and not problem:
-                    if order_id:
+                    if order_id and result.get("lines_read", True):
                         orders.flag(conn, order_id, HEARD[message["kind"]])
                     # The web chat shows this under the voice note or photo itself.
                     if customer["channel"] == "whatsapp":
@@ -173,6 +183,45 @@ class Desk:
         calls = conn.execute("SELECT count(*) AS n FROM model_calls "
                              "WHERE created_at > now() - interval '1 day'").fetchone()["n"]
         return self.extract if calls < self.settings.model_calls_per_day else rule_extract
+
+    @staticmethod
+    def _for_a_person(conn: Connection, message: dict, customer: dict) -> dict | None:
+        """Handle a plain "cancel", and an answer to something staff wrote, without the agent."""
+        if normalise(message["body"]) in CANCEL:
+            open_orders = conn.execute("""
+                SELECT id, order_no FROM orders WHERE customer_id = %s
+                AND status IN ('collecting', 'awaiting_approval')""",
+                (customer["id"],)).fetchall()
+            if len(open_orders) == 1:  # with more than one, staff ask which
+                order = open_orders[0]
+                orders.withdraw(conn, order["id"], customer["id"])
+                conn.execute("UPDATE messages SET order_id = %s WHERE id = %s",
+                             (order["id"], message["id"]))
+                return {"reply": say("withdrawn", customer["language"], no=order["order_no"]),
+                        "order_id": order["id"], "lines_read": False}
+        # Only the first message after staff wrote is an answer. Later ones are new requests.
+        asked = conn.execute("""
+            SELECT o.id, o.status FROM messages m JOIN orders o ON o.id = m.order_id
+            WHERE m.customer_id = %(c)s AND m.status <> 'failed'
+              AND (m.staff_id IS NOT NULL OR (m.kind = 'question' AND EXISTS (
+                  SELECT 1 FROM order_events e
+                  WHERE e.order_id = o.id AND e.action = 'taken_over')))
+              AND m.created_at > now() - interval '3 days' AND m.seq < %(s)s
+              AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.customer_id = %(c)s
+                              AND x.direction = 'in' AND x.seq > m.seq AND x.seq < %(s)s)
+            ORDER BY m.seq DESC LIMIT 1""",
+            {"c": customer["id"], "s": message["seq"]}).fetchone()
+        if not asked:
+            return None
+        conn.execute("UPDATE messages SET order_id = %s WHERE id = %s",
+                     (asked["id"], message["id"]))
+        conn.execute("UPDATE orders SET reply_waiting = true, "
+                     "person_reasons = array_remove(person_reasons, %s) WHERE id = %s",
+                     (orders.UNANSWERED, asked["id"]))
+        if asked["status"] == "awaiting_approval":
+            orders.flag(conn, asked["id"], f'Customer replied: "{message["body"][:200]}"')
+        return {"reply": say("passed_on", customer["language"]), "order_id": asked["id"],
+                "lines_read": False}
 
     def _open(self, conn: Connection, message: dict) -> str | None:
         """Turn a voice note or photo into the message's text. Returns the reply if it can't."""
@@ -234,15 +283,16 @@ class Desk:
 
     @staticmethod
     def _send(conn: Connection, customer: dict, external_id: str, kind: str, body: str,
-              order_id=None, options=()) -> None:
+              order_id=None, options=(), staff_id=None) -> None:
         # The web chat reads replies from this table. WhatsApp replies wait to be delivered.
         status = "sent" if customer["channel"] == "web" else "queued"
         conn.execute("""
             INSERT INTO messages (channel, external_id, customer_id, order_id, direction, kind,
-                                  body, options, status)
-            VALUES (%s, %s, %s, %s, 'out', %s, %s, %s, %s)""",
+                                  body, options, status, staff_id)
+            VALUES (%s, %s, %s, %s, 'out', %s, %s, %s, %s, %s)
+            ON CONFLICT (channel, external_id) DO NOTHING""",
             (customer["channel"], external_id, customer["id"], order_id, kind, body,
-             Jsonb(list(options)), status))
+             Jsonb(list(options)), status, staff_id))
 
     def _notify(self, conn: Connection, order: dict, kind: str, body: str) -> None:
         customer = conn.execute("SELECT * FROM customers WHERE id = %s",
@@ -322,6 +372,61 @@ class Desk:
             self._notify(conn, order, "text",
                          say("cancelled", order["language"], no=order["order_no"]))
             return order
+
+    def write(self, order_id, staff_id, message_id, text: str) -> dict:
+        """A person writes to the customer about an order."""
+        self.watch.active()
+        with self.pool.connection() as conn:
+            order = orders.get_order(conn, order_id)
+            self._may_write(order)
+            if order["status"] == "collecting":
+                # The agent's question and a person's would cross, so the person takes over.
+                order = orders.take_over(conn, order_id, staff_id, order["version"])
+            customer = conn.execute("SELECT * FROM customers WHERE id = %s",
+                                    (order["customer_id"],)).fetchone()
+            self._send(conn, customer, f"staff:{message_id}", "text", text, order["id"],
+                       staff_id=staff_id)
+            return order
+
+    @staticmethod
+    def _may_write(order: dict) -> None:
+        if not order["can_write"]:
+            raise orders.OrderError("They last wrote over 24 hours ago, so WhatsApp won't deliver "
+                                    "a message. Call them instead.")
+
+    def ask_again(self, order_id) -> dict:
+        """Repeat the question the customer hasn't answered."""
+        with self.pool.connection() as conn:
+            conn.execute("SELECT 1 FROM orders WHERE id = %s FOR UPDATE", (order_id,))
+            order = orders.get_order(conn, order_id)
+            asked = conn.execute("""
+                SELECT body, options, created_at > now() - interval '5 minutes' AS just_now
+                FROM messages WHERE order_id = %s AND direction = 'out' AND kind = 'question'
+                ORDER BY seq DESC LIMIT 1""", (order_id,)).fetchone()
+            if order["status"] != "collecting" or not asked:
+                raise orders.OrderError("The customer has already answered.", "stale")
+            self._may_write(order)
+            if asked["just_now"]:
+                raise orders.OrderError("They were asked less than 5 minutes ago. Wait a little.")
+            customer = conn.execute("SELECT * FROM customers WHERE id = %s",
+                                    (order["customer_id"],)).fetchone()
+            self._send(conn, customer, f"again:{uuid4()}", "question", asked["body"], order["id"],
+                       asked["options"])
+            return order
+
+    def withdraw(self, customer: dict, order_no: int) -> None:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT id FROM orders WHERE order_no = %s AND customer_id = %s",
+                               (order_no, customer["id"])).fetchone()
+            if not row:
+                raise orders.OrderError("Order not found.")
+            order = orders.withdraw(conn, row["id"], customer["id"])
+            self._notify(conn, order, "text",
+                         say("withdrawn", order["language"], no=order["order_no"]))
+
+    def take_over(self, order_id, staff_id, version: int) -> dict:
+        with self.pool.connection() as conn:
+            return orders.take_over(conn, order_id, staff_id, version)
 
     def edit(self, order_id, staff_id, version: int, lines: list[dict]) -> dict:
         with self.pool.connection() as conn:
