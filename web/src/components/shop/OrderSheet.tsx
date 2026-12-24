@@ -3,9 +3,11 @@ import { cn } from "cn";
 import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppShell";
 import { Extras } from "@/components/shop/Extras";
 import { Offer } from "@/components/shop/Offer";
 import { Money } from "@/components/shop/Money";
+import { Sending } from "@/components/shop/Sending";
 import { PartPicker } from "@/components/shop/PartPicker";
 import { PartPhoto } from "@/components/PartPhoto";
 import { Status } from "@/components/shop/Status";
@@ -18,7 +20,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
-import { rupees, when, type LineEdit, type Part, type ShopLine, type ShopOrder } from "@/lib/api";
+import {
+  inStock,
+  rupees,
+  when,
+  type LineEdit,
+  type Part,
+  type ShopLine,
+  type ShopOrder,
+} from "@/lib/api";
 
 export const LANGUAGE = { en: "English", ta: "Tamil", hi: "Hindi" };
 const REASONS = [
@@ -74,7 +84,11 @@ export function OrderSheet(props: {
 }) {
   const [cancelling, setCancelling] = useState(false);
   const { order, busy } = props;
-  const open = order.status === "awaiting_approval";
+  const { can } = useApp();
+  const undecided = order.status === "awaiting_approval";
+  const sells = can("sell");
+  // Someone who only packs can look, but not change anything here.
+  const open = undecided && sells;
   const silent = order.status === "collecting";
   // Taken on the phone or at the counter, so nothing is sent.
   const inPerson = order.channel === "shop";
@@ -100,7 +114,7 @@ export function OrderSheet(props: {
             {order.customer_name}, {when(order.created_at)}.{" "}
             {inPerson ? "Taken in person." : `Writes in ${LANGUAGE[order.language]}.`}
           </p>
-          <Contact order={order} onWrite={props.onWrite} />
+          <Contact order={order} onWrite={sells ? props.onWrite : null} />
           {order.customer_note && (
             <p className="mt-3 rounded-lg bg-muted px-3.5 py-2 whitespace-pre-line wrap-anywhere">
               {order.customer_note}
@@ -116,7 +130,7 @@ export function OrderSheet(props: {
             </div>
           )}
 
-          {open && order.notes.length > 0 && (
+          {undecided && order.notes.length > 0 && (
             <div className="mt-5 flex gap-3 rounded-xl bg-look-soft px-4 py-3 text-look">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <div>
@@ -130,7 +144,7 @@ export function OrderSheet(props: {
             </div>
           )}
 
-          <Offer order={order} parts={props.parts} busy={busy} act={props.onMoney} />
+          {sells && <Offer order={order} parts={props.parts} busy={busy} act={props.onMoney} />}
 
           <div className="mt-6 rounded-2xl shadow-card">
             <ul>
@@ -196,7 +210,7 @@ export function OrderSheet(props: {
                       >
                         {line.part_id
                           ? open
-                            ? `${rupees(line.unit_price_paise ?? 0)} each, ${line.stock_qty ? `${line.stock_qty} in stock` : "out of stock"}`
+                            ? `${rupees(line.unit_price_paise ?? 0)} each, ${inStock(line)}`
                             : `${line.qty ?? "?"} x ${rupees(line.unit_price_paise ?? 0)}`
                           : ""}
                       </p>
@@ -226,7 +240,13 @@ export function OrderSheet(props: {
                 );
               })}
             </ul>
-            <Extras order={order} busy={busy} onSave={props.onExtras} />
+            <Extras
+              order={order}
+              busy={busy}
+              open={open}
+              discounts={can("refund")}
+              onSave={props.onExtras}
+            />
             <div className="flex min-h-15 items-center justify-between gap-4 rounded-b-2xl bg-muted/60 px-4 py-2.5 sm:px-5">
               {open ? (
                 <PartPicker
@@ -267,6 +287,7 @@ export function OrderSheet(props: {
             act={props.onMoney}
             onCancel={() => setCancelling(true)}
           />
+          <Sending order={order} busy={busy} problem={props.error} act={props.onMoney} />
         </article>
       </div>
 
@@ -280,6 +301,9 @@ export function OrderSheet(props: {
             )}
           >
             {props.error ??
+              ((undecided || silent) && !sells
+                ? "Someone at the counter answers and approves this order."
+                : null) ??
               (silent ? "Ask once more, or finish the order yourself after a call." : null) ??
               (props.undelivered && !open
                 ? `The customer hasn't been told. ${props.undelivered} Call them instead.`
@@ -297,7 +321,7 @@ export function OrderSheet(props: {
                     ? `Cancelled: ${order.notes.join(", ")}. The parts are back in stock${told}.`
                     : `Declined: ${order.notes.join(", ")}${told}.`)}
           </p>
-          {silent ? (
+          {silent && sells ? (
             <div className="flex w-full flex-wrap gap-2 sm:w-auto">
               <Button
                 variant="outline"
@@ -342,7 +366,7 @@ export function OrderSheet(props: {
             </div>
           ) : (
             <div className="flex gap-2">
-              {order.status === "confirmed" && (
+              {order.status === "confirmed" && can("refund") && (
                 <Button
                   variant="outline"
                   disabled={busy}
@@ -435,7 +459,7 @@ function refundNote(order: ShopOrder) {
 }
 
 /** Every way to reach the customer about this order. */
-function Contact({ order, onWrite }: { order: ShopOrder; onWrite: () => void }) {
+function Contact({ order, onWrite }: { order: ShopOrder; onWrite: (() => void) | null }) {
   const phone = order.customer_phone;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -471,7 +495,7 @@ function Contact({ order, onWrite }: { order: ShopOrder; onWrite: () => void }) 
       ) : (
         <p className="text-[0.8125rem] text-muted-foreground">They haven't left a phone number.</p>
       )}
-      {order.can_write && (
+      {order.can_write && onWrite && (
         <Button variant="outline" size="sm" onClick={onWrite} className="xl:hidden">
           Write to them
         </Button>

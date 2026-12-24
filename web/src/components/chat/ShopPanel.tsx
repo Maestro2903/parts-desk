@@ -77,7 +77,7 @@ function Orders(props: {
   }
   return (
     <div className="scrollbar-thin h-full overflow-y-auto px-4 pb-4">
-      <PhoneNumber phone={props.phone} onSave={props.onPhone} />
+      {props.phone && <PhoneNumber phone={props.phone} onSave={props.onPhone} />}
       <ul className="divide-y border-y">
         {props.orders.map((order) => {
           const total = order.lines.reduce((sum, line) => sum + (line.line_total_paise ?? 0), 0);

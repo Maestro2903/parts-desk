@@ -5,15 +5,15 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
+import { PanelLoading } from "@/components/Loading";
 import { PageBar } from "@/components/PageBar";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { loadAlerts, startPhoneAlerts, testAlert, when, type Alerts } from "@/lib/api";
 
 const said = (error: unknown, or: string) => (error instanceof Error ? error.message : or);
 
 export function AlertsPage() {
-  const { setProblems } = useApp();
+  const { setProblems, can } = useApp();
   const [state, setState] = useState<Alerts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,7 +47,7 @@ export function AlertsPage() {
               {error}
             </p>
           )}
-          {!state && !error && <Skeleton className="h-28" />}
+          {!state && !error && <PanelLoading label="Checking for problems" />}
           {state && (
             <>
               <h2 className="text-2xl font-semibold tracking-tight">
@@ -81,7 +81,9 @@ export function AlertsPage() {
                   ))}
                 </ul>
               )}
-              <Phone topic={state.topic} onTopic={(topic) => setState({ ...state, topic })} />
+              {can("reports") && (
+                <Phone topic={state.topic} onTopic={(topic) => setState({ ...state, topic })} />
+              )}
               {state.over.length > 0 && (
                 <>
                   <h3 className="mt-10 text-base font-semibold">Over, last 7 days</h3>

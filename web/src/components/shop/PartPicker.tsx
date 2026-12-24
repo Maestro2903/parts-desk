@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PartPhoto } from "@/components/PartPhoto";
-import { rupees, type Part } from "@/lib/api";
+import { inStock, rupees, type Part } from "@/lib/api";
 
 /** Every typed word must appear. Looser matching could put the wrong part under Enter. */
 const everyWord = (value: string, search: string) => {
@@ -75,7 +75,9 @@ export function PartPicker(props: {
                       <span className="min-w-0 flex-1">
                         <span className="block leading-snug font-medium">{part.name}</span>
                         <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
-                          {part.stock_qty ? `${part.stock_qty} in stock` : "Out of stock"}
+                          <span className="inline-block first-letter:uppercase">
+                            {inStock(part)}
+                          </span>
                         </span>
                       </span>
                       <span className="shrink-0 tabular-nums">{rupees(part.price_paise)}</span>

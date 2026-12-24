@@ -1,16 +1,6 @@
 "use client";
 
-import {
-  Bell,
-  LogOut,
-  MessageCircle,
-  MoreHorizontal,
-  Moon,
-  PanelLeft,
-  ReceiptText,
-  Search,
-  UserRoundCog,
-} from "lucide-react";
+import { LogOut, MoreHorizontal, Moon, PanelLeft, Search, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import { toggleSidebar, useApp } from "@/components/AppShell";
@@ -25,7 +15,7 @@ import {
 
 /** The slim bar on top of every screen: where you are on the left, what you can do on the right. */
 export function PageBar(props: { title: string; note?: string; children?: React.ReactNode }) {
-  const { leave, openMenu, owner, problems } = useApp();
+  const { leave, openMenu, pages, problems } = useApp();
   const { resolvedTheme, setTheme } = useTheme();
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 lg:px-4">
@@ -67,34 +57,23 @@ export function PageBar(props: { title: string; note?: string; children?: React.
               <Moon aria-hidden="true" />
               Switch to {resolvedTheme === "dark" ? "light" : "dark"}
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link href="/shop/alerts">
-                <Bell aria-hidden="true" />
-                Alerts{problems > 0 && ` (${problems})`}
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link href="/shop/whatsapp">
-                <MessageCircle aria-hidden="true" />
-                WhatsApp
-              </Link>
-            </DropdownMenuItem>
-            {owner && (
-              <>
-                <DropdownMenuItem asChild>
-                  <Link href="/shop/billing">
-                    <ReceiptText aria-hidden="true" />
-                    Bill setup
+            {pages
+              .filter((page) => page.extra)
+              .map((page) => (
+                <DropdownMenuItem key={page.href} asChild>
+                  <Link href={page.href}>
+                    <page.icon aria-hidden="true" />
+                    {page.label}
+                    {page.href === "/shop/alerts" && problems > 0 && ` (${problems})`}
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/shop/team">
-                    <UserRoundCog aria-hidden="true" />
-                    Team
-                  </Link>
-                </DropdownMenuItem>
-              </>
-            )}
+              ))}
+            <DropdownMenuItem asChild>
+              <Link href="/shop/account">
+                <UserRound aria-hidden="true" />
+                Your account
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={leave}>
               <LogOut aria-hidden="true" />
               Sign out

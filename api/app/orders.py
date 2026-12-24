@@ -1,7 +1,11 @@
 """Order rules. Every price, stock check and total comes from the parts table in this file."""
 
+import re
+
 from psycopg import Connection
 from psycopg.types.json import Jsonb
+
+from . import transit
 
 MAX_QTY = 100
 UNANSWERED = "The customer hasn't answered the question"
@@ -53,7 +57,7 @@ def reprice(conn: Connection, order_id) -> int:
     conn.execute("""
         UPDATE order_lines l SET
             unit_price_paise = p.price_paise,
-            stock_ok = p.active AND l.qty IS NOT NULL AND p.stock_qty >= (
+            stock_ok = p.active AND l.qty IS NOT NULL AND free_stock(p.id, l.order_id) >= (
                 SELECT coalesce(sum(qty), 0) FROM order_lines
                 WHERE order_id = l.order_id AND part_id = l.part_id)
         FROM parts p WHERE p.id = l.part_id AND l.order_id = %s""", (order_id,))
@@ -104,11 +108,14 @@ def flag(conn: Connection, order_id, reason: str) -> None:
 def get_lines(conn: Connection, order_id) -> list[dict]:
     return conn.execute("""
         SELECT l.id::text, l.position, l.raw_text, l.vehicle, l.part_id::text, p.sku,
-               p.name AS part_name, p.unit, p.stock_qty, l.qty, l.unit_price_paise,
+               p.name AS part_name, p.unit, l.qty, l.unit_price_paise,
+               -- What this order can use, and what is kept for others.
+               free_stock(p.id, o.id) AS stock_qty,
+               greatest(0, p.stock_qty - free_stock(p.id, o.id)) AS held,
                l.line_total_paise, l.match_method, l.match_score, l.candidates,
                -- Stock moves while an order waits, so look again until it is settled.
                CASE WHEN l.part_id IS NOT NULL AND o.status IN ('collecting', 'awaiting_approval')
-                    THEN p.active AND l.qty IS NOT NULL AND p.stock_qty >= (
+                    THEN p.active AND l.qty IS NOT NULL AND free_stock(p.id, o.id) >= (
                         SELECT coalesce(sum(x.qty), 0) FROM order_lines x
                         WHERE x.order_id = l.order_id AND x.part_id = l.part_id)
                     ELSE l.stock_ok END AS stock_ok
@@ -130,12 +137,16 @@ def get_order(conn: Connection, order_id) -> dict | None:
                c.note AS customer_note,
                o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.ready_at,
                o.handed_over_at,
-               o.news, c.bill_to,
+               o.news, c.bill_to, o.send_to, c.send_to AS usual_send_to,
+               o.to_send OR o.delivery_paise > 0 AS to_send,
                (SELECT question FROM clarifications q WHERE q.order_id = o.id
                 AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question,
                (SELECT to_jsonb(f) FROM (
                     SELECT status, body, lines, total_paise, created_at FROM offers
-                    WHERE order_id = o.id AND status IN ('open', 'waiting')) f) AS offer
+                    WHERE order_id = o.id AND status IN ('open', 'waiting')) f) AS offer,
+               (SELECT max(held_until) FROM offers WHERE order_id = o.id
+                AND o.status = 'awaiting_approval' AND status IN ('open', 'accepted')
+                AND held_until > now()) AS held_until
         FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",  # noqa: S608
         (order_id,)).fetchone()
     if not order:
@@ -144,14 +155,56 @@ def get_order(conn: Connection, order_id) -> dict | None:
     lines = get_lines(conn, order_id)
     # Stock may have come since the reasons were written.
     look = order["needs_person"] and bool(notes or line_reasons(lines))
-    return {**order, "notes": notes, "needs_person": look, "lines": lines,
-            **money(conn, order)}
+    whole = {**order, "notes": notes, "needs_person": look, "lines": lines,
+             **money(conn, order)}
+    return {**whole, **transport(conn, whole)}
+
+
+def transport(conn: Connection, order: dict) -> dict:
+    """The parcel, the e-way bill rule for it, and what staff should know before it goes."""
+    parcel = conn.execute("""
+        SELECT method, carrier, tracking_no, tracking_url, vehicle_no, transporter_id, distance_km,
+               eway_no, eway_at, eway_by_carrier, sent_at, delivered_at, returned_at
+        FROM shipments WHERE order_id = %s ORDER BY returned_at DESC NULLS FIRST LIMIT 1""",
+        (order["id"],)).fetchone()
+    if parcel:
+        parcel["track_link"] = transit.track_link(parcel["carrier"], parcel["tracking_no"],
+                                                  parcel["tracking_url"])
+        parcel["eway_until"] = (transit.ends(parcel["eway_at"].astimezone(transit.IST),
+                                             parcel["distance_km"])
+                                if parcel["eway_no"] and parcel["distance_km"] else None)
+    if not order["payable"]:
+        return {"shipment": parcel, "eway": None, "warnings": []}
+    shop = conn.execute("SELECT state, tax_mode, gst_rate, eway_limit_paise "
+                        "FROM shop_profile").fetchone()
+    lines = conn.execute("""
+        SELECT l.line_total_paise AS paise, p.name, coalesce(p.gst_rate, %s) = 0 AS exempt
+        FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = %s""",
+        (shop["gst_rate"], order["id"])).fetchall()
+    # Goods without GST don't count towards the limit.
+    exempt = sum(x["paise"] or 0 for x in lines if x["exempt"]) * (shop["tax_mode"] == "regular")
+    to = order["send_to"] or {}
+    warnings = []
+    billed = conn.execute("SELECT data -> 'to' ->> 'state_code' AS state, data ->> 'tax_mode' "
+                          "AS mode, data -> 'to' ->> 'gstin' AS gstin FROM bills "
+                          "WHERE order_id = %s AND kind = 'bill'", (order["id"],)).fetchone()
+    if (billed and to and billed["mode"] == "regular" and not billed["gstin"]
+            and billed["state"] != to["state"]):
+        warnings.append("The bill was made for another state than this address, so it shows the "
+                        "wrong kind of GST. Ask your accountant how to correct it.")
+    risky = [x["name"] for x in lines if re.search(transit.RISKY, x["name"].lower())]
+    if risky:
+        warnings.append(f"Post and couriers often refuse oils, sprays and batteries. Ask before "
+                        f"you pack {risky[0]}{' and others' if len(risky) > 1 else ''}.")
+    return {"shipment": parcel, "warnings": warnings,
+            "eway": transit.rule(shop, to.get("state", ""), order["total_paise"] - exempt,
+                                 parcel and parcel["method"])}
 
 
 # Some line asks for more than the shelf has. `o` is the order.
 SHORT = """EXISTS (
     SELECT 1 FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = o.id
-    GROUP BY p.id HAVING sum(l.qty) > CASE WHEN p.active THEN p.stock_qty ELSE 0 END)"""
+    GROUP BY p.id HAVING sum(l.qty) > free_stock(p.id, o.id))"""
 
 
 # Staff have something to sort out. Stock may have come since the reasons were written.
@@ -161,9 +214,16 @@ LOOK = f"""(o.status = 'awaiting_approval' AND ({SHORT} OR (o.needs_person AND E
 BACK = f"""(o.status = 'awaiting_approval' AND NOT {SHORT} AND EXISTS (
     SELECT 1 FROM offers w WHERE w.order_id = o.id AND w.status = 'waiting'))"""  # noqa: S608
 
-# Approved, and no money kept for it yet. `o` is the order.
-UNPAID = """(o.status = 'confirmed' AND o.payable AND NOT EXISTS (
-    SELECT 1 FROM payments y WHERE y.order_id = o.id AND y.status = 'paid'))"""
+# Money received for the order and not returned. `o` is the order.
+RECEIVED = """(SELECT coalesce(sum(y.amount_paise), 0) FROM payments y
+    WHERE y.order_id = o.id AND y.status = 'paid')"""
+# Approved, with some or all of the money still to come.
+UNPAID = f"(o.status = 'confirmed' AND o.payable AND {RECEIVED} < o.total_paise)"
+# How much is still to come.
+DUE = f"(CASE WHEN {UNPAID} THEN o.total_paise - {RECEIVED} ELSE 0 END)"
+
+
+OWING = ("unpaid", "part")
 
 
 def money(conn: Connection, order: dict) -> dict:
@@ -177,12 +237,16 @@ def money(conn: Connection, order: dict) -> dict:
         "SELECT kind, number FROM bills WHERE order_id = %s", (order["id"],))}
     by = {s: [p for p in payments if p["status"] == s] for s in ("paid", "refunding", "refunded")}
     state = None
+    received = sum(p["amount_paise"] for p in by["paid"])
     if order["status"] == "confirmed" and order["payable"]:
-        state = "paid" if by["paid"] else "unpaid"
+        state = ("paid" if received >= order["total_paise"] else "part" if received
+                 else "unpaid")
     elif order["status"] == "cancelled":
         state = ("refund_due" if by["paid"] else "refunding" if by["refunding"]
                  else "refunded" if by["refunded"] else None)
     return {"payments": [p for p in payments if p["status"] != "open"], "pay_state": state,
+            "paid_paise": received,
+            "due_paise": order["total_paise"] - received if state in OWING else 0,
             "bill_no": papers.get("bill"), "credit_no": papers.get("credit")}
 
 
@@ -203,7 +267,7 @@ def snapshot(conn: Connection, order_id) -> dict:
 def close_offers(conn: Connection, order_id, *status: str) -> None:
     """The order moved on, so a late answer to an old offer must not change it."""
     conn.execute("UPDATE offers SET status = 'closed' WHERE order_id = %s AND status = ANY(%s)",
-                 (order_id, list(status or ("open", "waiting"))))
+                 (order_id, list(status or ("open", "waiting", "accepted"))))
 
 
 def recheck(conn: Connection, order_id, more: list[str] | None = None) -> None:

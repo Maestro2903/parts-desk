@@ -18,6 +18,8 @@ def phone():
 
 
 def take(client, part, status=201, qty=2, **who):
+    if "customer_id" not in who:
+        who = {"phone": phone(), **who}
     body = {"id": str(uuid.uuid4()), "lines": [{"part_id": part["id"], "qty": qty}], **who}
     r = client.post("/api/staff/orders", headers=STAFF, json=body)
     assert r.status_code == status, r.text
@@ -47,7 +49,8 @@ def test_a_counter_order_goes_all_the_way(client, part, db):
 
 
 def test_the_same_form_twice_makes_one_order(client, part):
-    form = {"id": str(uuid.uuid4()), "name": "Devi", "lines": [{"part_id": part["id"], "qty": 1}]}
+    form = {"id": str(uuid.uuid4()), "name": "Devi", "phone": phone(),
+            "lines": [{"part_id": part["id"], "qty": 1}]}
     first, second = (client.post("/api/staff/orders", headers=STAFF, json=form).json()
                      for _ in range(2))
     assert first["id"] == second["id"]
@@ -80,6 +83,7 @@ def test_an_order_for_someone_with_an_open_question(client, part, db):
 def test_bad_counter_orders_are_refused(client, part):
     take(client, part, 409, name="")
     take(client, part, 409, name="Ravi", phone="12")
+    take(client, part, 409, name="Ravi", phone="")
     take(client, part, 409, customer_id=str(uuid.uuid4()))
     take(client, {"id": str(uuid.uuid4())}, 409, name="Ravi")
     take(client, part, 422, name="Ravi", qty=0)
@@ -101,7 +105,7 @@ def test_name_and_note_are_kept_and_the_note_stays_private(client, chat, order_o
     order = order_of(chat)[-1]
     path = f"/api/staff/customers/{order['customer_id']}"
     r = client.patch(path, headers=STAFF,
-                     json={"name": "Anand Garage", "phone": "", "note": "Pays on Fridays"})
+                     json={"name": "Anand Garage", "phone": phone(), "note": "Pays on Fridays"})
     assert r.status_code == 200, r.text
     now = client.get(f"/api/staff/orders/{order['id']}", headers=STAFF).json()["order"]
     assert now["customer_name"] == "Anand Garage" and now["customer_note"] == "Pays on Fridays"
@@ -139,3 +143,13 @@ def test_who_owes_and_how_much(client, part):
     assert owing() == [(order["total_paise"], 0)] and collect() == before + order["total_paise"]
     step(client, order, "paid", method="cash")
     assert owing() == [] and collect() == before
+
+
+def test_a_known_customer_without_a_number_needs_one(client, part, db):
+    order = take(client, part, name="Old Customer")
+    who = order["customer_id"]
+    db.execute("UPDATE customers SET phone = NULL WHERE id = %s", (who,))
+    take(client, part, 409, customer_id=who)
+    assert take(client, part, customer_id=who, phone="98765 43211")["customer_phone"] == (
+        "+919876543211")
+    assert take(client, part, customer_id=who)["customer_phone"] == "+919876543211"

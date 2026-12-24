@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
+import { useApp } from "@/components/AppShell";
 import { ChatLine } from "@/components/ChatLine";
 import type { Opened } from "@/components/shop/OrdersPage";
 import { Reply } from "@/components/shop/Reply";
@@ -7,6 +8,7 @@ import { MediaView } from "@/components/MediaView";
 import { loadCustomerMedia, rupees, when, type OrderEvent } from "@/lib/api";
 
 export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
+  const { can } = useApp();
   const [view, setView] = useState<"messages" | "history">("messages");
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col">
@@ -33,7 +35,7 @@ export function SidePanel(props: Opened & { onSent: () => Promise<void> }) {
       {view === "messages" ? (
         <>
           <Messages {...props} />
-          <Reply key={props.order.id} order={props.order} onSent={props.onSent} />
+          {can("sell") && <Reply key={props.order.id} order={props.order} onSent={props.onSent} />}
         </>
       ) : (
         <History events={props.events} />
@@ -107,6 +109,11 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   paid: (event) => `Paid ${rupees(event.after?.total_paise ?? 0)} ${event.after?.reason ?? ""}`,
   ready: () => "Told the customer the parts are ready",
   handed_over: () => "Handed over the parts",
+  address: () => "Saved the delivery address",
+  sent: (event) =>
+    `Sent with ${event.after?.carrier ?? "a carrier"}${event.after?.tracking_no ? `, ${event.after.tracking_no}` : ""}`,
+  delivered: () => "Marked it as delivered",
+  came_back: () => "The parcel came back",
   refund_sent: (event) => `Sent back ${rupees(event.after?.total_paise ?? 0)}`,
   refunded: (event) =>
     event.after?.reason

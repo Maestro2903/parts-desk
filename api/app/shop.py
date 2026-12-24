@@ -4,7 +4,8 @@ import re
 
 from psycopg import Connection, sql
 
-from .orders import LOOK, PHONE, UNPAID
+from . import hsn as hsn_list
+from .orders import DUE, LOOK, PHONE, UNPAID
 from .text import VEHICLES, script_language
 
 CODE = {"brakes": "BRK", "cables": "CBL", "engine": "ENG", "filters": "FLT", "drive": "DRV",
@@ -23,19 +24,30 @@ def list_parts(conn: Connection, staff: bool) -> list[dict]:
     """Staff also get archived parts and what each one costs. Nobody else may see those."""
     rows = conn.execute("""
         SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty, min_stock,
+               (SELECT coalesce(sum(h.qty), 0) FROM part_holds h
+                WHERE h.part_id = parts.id)::int AS held,
                image, active, location, notes, cost_paise, hsn, gst_rate::float AS gst_rate
         FROM parts WHERE active OR %s ORDER BY name, sku""", (staff,)).fetchall()
     return rows if staff else [_public(row) for row in rows]
 
 
 def _public(part: dict) -> dict:
-    return {k: v for k, v in part.items()
-            if k not in ("location", "notes", "cost_paise", "hsn", "gst_rate")}
+    """Parts kept for someone count as gone."""
+    shown = {k: v for k, v in part.items()
+             if k not in ("location", "notes", "cost_paise", "hsn", "gst_rate", "held")}
+    return {**shown, "stock_qty": max(0, part["stock_qty"] - part["held"])}
+
+
+def no_cost(part: dict) -> dict:
+    """For staff who don't set prices. What the shop pays isn't for everyone."""
+    return {**part, "cost_paise": None}
 
 
 def get_part(conn: Connection, part_id, staff: bool = True) -> dict | None:
     part = conn.execute("""
         SELECT id::text, sku, name, brand, category, unit, price_paise, stock_qty, min_stock,
+               (SELECT coalesce(sum(h.qty), 0) FROM part_holds h
+                WHERE h.part_id = parts.id)::int AS held,
                image, active, location, notes, cost_paise, hsn, gst_rate::float AS gst_rate
         FROM parts WHERE id = %s AND (active OR %s)""", (part_id, staff)).fetchone()
     return part if staff or not part else _public(part)
@@ -64,7 +76,7 @@ def summary(conn: Connection, days: int) -> dict:
         SELECT count(*) FILTER (WHERE status = 'awaiting_approval') AS waiting,
                count(*) FILTER (WHERE {LOOK}) AS needs_look,
                count(*) FILTER (WHERE {UNPAID}) AS unpaid,
-               coalesce(sum(total_paise) FILTER (WHERE {UNPAID}), 0)::bigint AS unpaid_paise,
+               coalesce(sum({DUE}), 0)::bigint AS unpaid_paise,
                count(*) FILTER (WHERE status = 'confirmed' AND day > today - %(d)s) AS confirmed,
                count(*) FILTER (WHERE status = 'confirmed' AND day > today - 2 * %(d)s
                                 AND day <= today - %(d)s) AS confirmed_before,
@@ -164,6 +176,7 @@ def update_part(conn: Connection, part_id, staff_id, changes: dict, reason: str 
     changes = dict(changes)
     vehicles = changes.pop("vehicles", None)
     new = {k: v for k, v in changes.items() if v != before[k]}
+    _check_hsn(new.get("hsn"))
     if "name" in new or new.get("active"):
         _check_name(conn, new.get("name", before["name"]), part_id)
     details = [label for field, label in LABELS.items() if field in new]
@@ -190,6 +203,11 @@ def update_part(conn: Connection, part_id, staff_id, changes: dict, reason: str 
         conn.execute(sql.SQL("UPDATE parts SET {}, updated_at = now() WHERE id = %(part_id)s")
                      .format(columns), {**new, "part_id": part_id})
     return get_part(conn, part_id)
+
+
+def _check_hsn(code: str | None) -> None:
+    if code and code not in hsn_list.codes():
+        raise PartError(f"{code} isn't on the GST list of HSN codes. Search for the right one.")
 
 
 def _set_vehicles(conn: Connection, part_id, vehicles: list[str]) -> bool:
@@ -288,6 +306,7 @@ def add_part(conn: Connection, staff_id, name: str, category: str, price_paise: 
     # A part for one bike carries the bike in its name, like the rest of the list.
     full = f"{name} - {VEHICLES[vehicles[0]][0]} {vehicles[0]}" if len(vehicles) == 1 else name
     _check_name(conn, full)
+    _check_hsn(hsn)
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('new part number'))")
     code = CODE[category]
     last = conn.execute(r"SELECT coalesce(max(substring(sku FROM '\d+$')::int), 100) AS n "
@@ -325,9 +344,9 @@ def customers(conn: Connection, search: str, page: int, size: int, owes: bool = 
     rows = conn.execute(f"""
         SELECT c.id::text, c.name, {PHONE} AS phone, c.language, c.channel, c.note,
                count(o.id) AS orders,
-               coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed' AND NOT {UNPAID}),
+               coalesce(sum(o.total_paise - {DUE}) FILTER (WHERE o.status = 'confirmed'),
                         0)::bigint AS spent_paise,
-               coalesce(sum(o.total_paise) FILTER (WHERE {UNPAID}), 0)::bigint AS owes_paise,
+               coalesce(sum({DUE}), 0)::bigint AS owes_paise,
                max(o.created_at) AS last_order, count(*) OVER () AS found
         FROM customers c JOIN orders o ON o.customer_id = c.id AND o.status <> 'collecting'
         WHERE c.name ILIKE %(q)s OR {PHONE} LIKE %(q)s

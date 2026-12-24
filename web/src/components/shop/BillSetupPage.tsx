@@ -2,10 +2,12 @@
 
 import { cn } from "cn";
 import { Copy } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BillPaper } from "@/components/BillPaper";
 import { PageBar } from "@/components/PageBar";
+import { HsnPicker } from "@/components/shop/HsnPicker";
 import { field } from "@/components/shop/PartForm";
 import { STATES } from "@/components/shop/states";
 import { Button } from "@/components/ui/button";
@@ -197,6 +199,20 @@ export function BillSetupPage() {
                   </label>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field
+                      label="Town or city"
+                      maxLength={40}
+                      value={draft.place}
+                      onChange={(place) => set({ place })}
+                    />
+                    <Field
+                      label="PIN code"
+                      maxLength={6}
+                      pattern="[1-9][0-9]{5}"
+                      title="6 digits"
+                      value={draft.pincode}
+                      onChange={(pin) => set({ pincode: pin.replace(/\D/g, "") })}
+                    />
+                    <Field
                       label="Phone"
                       type="tel"
                       maxLength={40}
@@ -265,14 +281,15 @@ export function BillSetupPage() {
                         value={draft.gstin}
                         onChange={(gstin) => set({ gstin: gstin.toUpperCase() })}
                       />
-                      <Field
-                        label="Usual HSN code"
-                        maxLength={8}
-                        pattern="\d{4}|\d{6}|\d{8}"
-                        title="4, 6 or 8 digits"
-                        value={draft.hsn}
-                        onChange={(hsn) => set({ hsn })}
-                      />
+                      <div className="grid content-start gap-1.5 font-medium">
+                        <span>Usual HSN code</span>
+                        <HsnPicker
+                          label="Usual HSN code"
+                          value={draft.hsn}
+                          empty="Choose the code"
+                          onPick={(hsn) => set({ hsn })}
+                        />
+                      </div>
                       {draft.tax_mode === "regular" && (
                         <Choose
                           id="rate"
@@ -284,11 +301,35 @@ export function BillSetupPage() {
                       )}
                       <p className="text-[0.8125rem] text-muted-foreground sm:col-span-2">
                         Your prices already include GST. A part can have its own code and rate, set
-                        when you edit it in Stock. Check both with your accountant.
+                        when you edit it in Stock.{" "}
+                        <Link
+                          href="/shop/hsn"
+                          className="text-foreground underline underline-offset-4"
+                        >
+                          Check every part's code
+                        </Link>
+                        , then confirm them with your accountant.
                       </p>
                     </div>
                   )}
                 </Group>
+
+                {draft.tax_mode !== "none" && (
+                  <Group title="E-way bills">
+                    <Field
+                      label="Needed inside your state above, in rupees"
+                      type="number"
+                      min={50000}
+                      max={5000000}
+                      required
+                      value={String(draft.eway_limit_paise / 100)}
+                      onChange={(rupees) =>
+                        set({ eway_limit_paise: Math.round(Number(rupees) * 100) })
+                      }
+                      hint="The national limit is ₹50,000. Some states, such as Tamil Nadu, are reported to allow ₹1,00,000 inside the state. Ask your accountant before you raise it. To other states it is always ₹50,000."
+                    />
+                  </Group>
+                )}
 
                 <Group title="On the bill">
                   <Field

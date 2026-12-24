@@ -51,10 +51,19 @@ def db(client):
         conn.autocommit = False
 
 
+@pytest.fixture(autouse=True)
+def nothing_kept(db):
+    """Parts offered in one test are not kept from the next."""
+    db.execute("UPDATE offers SET held_until = NULL")
+
+
 class Chat:
     def __init__(self, client):
         self.client = client
         self.headers = {"X-Chat-Session": client.post("/api/chat/session").json()["session"]}
+        r = client.post("/api/chat/phone", headers=self.headers, json={
+            "phone": f"9{uuid.uuid4().int % 10**9:09d}"})
+        assert r.status_code == 200, r.text
 
     def send(self, text, message_id=None):
         message_id = message_id or str(uuid.uuid4())

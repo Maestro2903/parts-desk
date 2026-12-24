@@ -1,23 +1,17 @@
 "use client";
 
 import { cn } from "cn";
-import { Download } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { TableLoading } from "@/components/Loading";
 import { SearchBox } from "@/components/Catalogue";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { METHOD, PayStatus } from "@/components/shop/Money";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { billListFile, loadLedger, rupees, when, type Ledger } from "@/lib/api";
+import { loadLedger, rupees, when, type Ledger } from "@/lib/api";
 
 const SIZE = 25;
 const HEAD =
@@ -27,53 +21,6 @@ const TABS = [
   { id: "paid", label: "Paid", empty: "No payments yet." },
   { id: "returns", label: "Refunds", empty: "No money to return." },
 ] as const;
-
-/** The last 12 months, newest first, as the server names them: 2026-12. */
-const months = () => {
-  const [year, month] = new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    timeZone: "Asia/Kolkata",
-  })
-    .format(new Date())
-    .split("-")
-    .map(Number);
-  return Array.from({ length: 12 }, (_, back) => {
-    const day = new Date(Date.UTC(year, month - 1 - back, 1));
-    const label = new Intl.DateTimeFormat("en-IN", {
-      month: "long",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-    return [day.toISOString().slice(0, 7), label.format(day)];
-  });
-};
-
-/** A month's bills and credit notes as a spreadsheet, for the accountant. */
-function BillList() {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
-          <Download aria-hidden="true" />
-          Bills
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 w-60">
-        <DropdownMenuLabel className="font-normal text-muted-foreground">
-          A spreadsheet for your accountant. Credit notes are minus amounts.
-        </DropdownMenuLabel>
-        {months().map(([id, label]) => (
-          <DropdownMenuItem key={id} asChild>
-            <a href={billListFile(id)} download>
-              {label}
-            </a>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 /** Who has paid, who hasn't, and what must go back. */
 export function PaymentsPage() {
@@ -102,7 +49,9 @@ export function PaymentsPage() {
   return (
     <div className="flex h-full flex-col">
       <PageBar title="Payments">
-        <BillList />
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/shop/bills">Saved bills</Link>
+        </Button>
       </PageBar>
       <dl className="grid shrink-0 grid-cols-2 border-b">
         {[
@@ -169,11 +118,7 @@ export function PaymentsPage() {
             </Button>
           </div>
         ) : !found || found.total < 0 ? (
-          <div role="status" aria-label="Loading payments" className="space-y-2 p-4">
-            {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-11" />
-            ))}
-          </div>
+          <TableLoading label="Loading payments" />
         ) : found.orders.length === 0 ? (
           <p className="p-6 text-center font-medium">
             {search ? `Nothing here matches "${search}".` : TABS.find((t) => t.id === tab)!.empty}
@@ -198,7 +143,7 @@ export function PaymentsPage() {
                   {tab === "unpaid" ? "Parts" : tab === "paid" ? "How" : "Status"}
                 </th>
                 <th scope="col" className={`${HEAD} text-right`}>
-                  Amount
+                  {tab === "unpaid" ? "To collect" : "Amount"}
                 </th>
               </tr>
             </thead>
@@ -250,7 +195,14 @@ export function PaymentsPage() {
                         <PayStatus state={order.state} plain />
                       )}
                     </td>
-                    <td className="text-right font-medium">{rupees(order.total_paise)}</td>
+                    <td className="text-right font-medium">
+                      {rupees(tab === "unpaid" ? order.due_paise : order.total_paise)}
+                      {order.state === "part" && (
+                        <span className="block text-[0.8125rem] font-normal text-muted-foreground">
+                          left of {rupees(order.total_paise)}
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}

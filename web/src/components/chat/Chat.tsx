@@ -14,9 +14,11 @@ import {
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Bill, BillLink } from "@/components/Bill";
 import { ChatLine } from "@/components/ChatLine";
+import { AskPhone } from "@/components/chat/PhoneNumber";
 import { ShopPanel, type Tab } from "@/components/chat/ShopPanel";
 import { Recorder } from "@/components/chat/Recorder";
 import { Logo } from "@/components/Logo";
+import { ChatLoading } from "@/components/Loading";
 import { MediaView } from "@/components/MediaView";
 import { shrink } from "@/components/PartPhoto";
 import { ThemeButton } from "@/components/ThemeButton";
@@ -97,6 +99,8 @@ export default function Chat() {
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const lastSeq = useRef(0);
+  // The same as `phone`, for a message sent in the moment it is saved.
+  const number = useRef<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = pending !== null && pending.error === null;
 
@@ -104,6 +108,7 @@ export default function Chat() {
     setSlip(found.slip);
     setOrders(found.orders);
     setPhone(found.phone);
+    number.current = found.phone;
     setMessages((now) => {
       const known = new Set(now.map((message) => message.seq));
       const all = [...now, ...found.messages.filter((message) => !known.has(message.seq))];
@@ -182,6 +187,12 @@ export default function Chat() {
   const send = (text: string) => {
     const clean = text.trim();
     if (!clean || pending) return;
+    if (!number.current) {
+      // Kept until they give a number, then sent.
+      setDraft(clean);
+      document.getElementById("chat-phone")?.focus();
+      return;
+    }
     setDraft("");
     void deliver(crypto.randomUUID(), clean);
   };
@@ -198,7 +209,9 @@ export default function Chat() {
   const write = (text: string) => {
     setDraft((now) => (now.trim() ? `${now.trim()}\n${text}` : text));
     setSheet(false);
-    requestAnimationFrame(() => input.current?.focus());
+    requestAnimationFrame(() =>
+      (number.current ? input.current : document.getElementById("chat-phone"))?.focus(),
+    );
   };
 
   const repeat = (order: Slip) =>
@@ -210,6 +223,7 @@ export default function Chat() {
     setMessages([]);
     setOrders({});
     setPhone(null);
+    number.current = null;
     setSlip(null);
     setPending(null);
     setLoadError(null);
@@ -275,6 +289,7 @@ export default function Chat() {
                     aria-label="Chat"
                     className="mx-auto w-full max-w-3xl gap-0.5 px-3 py-5 sm:px-6"
                   >
+                    {!ready && <ChatLoading className="pt-4" />}
                     {empty && (
                       <MessageScrollerItem className="mx-auto my-auto w-full max-w-lg py-4">
                         <h2 className="text-2xl leading-tight font-semibold text-balance sm:text-[1.75rem]">
@@ -455,19 +470,18 @@ export default function Chat() {
             )}
 
             {slip?.status === "collecting" && <SoFar slip={slip} />}
-            {slip?.status === "awaiting_approval" && !phone && (
-              <div className="flex shrink-0 items-center justify-between gap-3 border-t px-4 py-1.5 text-[0.8125rem]">
-                <p className="text-muted-foreground">
-                  Leave a number if the shop may call you about this order.
-                </p>
-                <Button size="sm" variant="outline" onClick={() => open("orders")}>
-                  Add number
-                </Button>
-              </div>
+            {ready && !phone && !loadError && (
+              <AskPhone
+                waiting={Boolean(draft.trim())}
+                onSave={async (number, name) => {
+                  merge(await savePhone(lastSeq.current, number, name));
+                  if (draft.trim()) send(draft);
+                }}
+              />
             )}
-
             <form
-              className="shrink-0 border-t p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3"
+              hidden={!phone}
+              className="shrink-0 border-t p-2.5 [&[hidden]]:hidden pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 send(draft);

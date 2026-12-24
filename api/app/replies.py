@@ -84,6 +84,10 @@ T = {
         "en": "We received {total} for order #{no}. Thank you.",
         "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. நன்றி.",
         "hi": "ऑर्डर #{no} के लिए {total} मिल गए। धन्यवाद।"},
+    "paid_part": {
+        "en": "We received {total} for order #{no}. {left} is left to pay.",
+        "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. இன்னும் {left} செலுத்த வேண்டும்.",
+        "hi": "ऑर्डर #{no} के लिए {total} मिल गए। {left} बाकी है।"},
     "bill": {"en": "Your bill: {link}", "ta": "உங்கள் பில்: {link}", "hi": "आपका बिल: {link}"},
     "discount": {"en": "Discount: -{total}", "ta": "தள்ளுபடி: -{total}", "hi": "छूट: -{total}"},
     "delivery": {"en": "Delivery: {total}", "ta": "டெலிவரி: {total}", "hi": "डिलीवरी: {total}"},
@@ -108,6 +112,10 @@ T = {
         "hi": "{old}: स्टॉक कम है। उसकी जगह {new} दे सकते हैं।"},
     "offer_have": {
         "en": "We can give you:", "ta": "நாங்கள் தரக்கூடியது:", "hi": "हम यह दे सकते हैं:"},
+    "offer_held": {
+        "en": "We are keeping these for you for {hours} hours.",
+        "ta": "இவற்றை {hours} மணி நேரம் உங்களுக்காக எடுத்து வைத்திருப்போம்.",
+        "hi": "ये हम आपके लिए {hours} घंटे रखेंगे।"},
     "offer_ok": {"en": "Is this okay?", "ta": "இது சரியா?", "hi": "क्या यह ठीक है?"},
     "offer_ask_wait": {
         "en": "Do you want to wait until it is back?",
@@ -127,6 +135,21 @@ T = {
         "en": "That question about order #{no} is already closed. Write here if you need a change.",
         "ta": "ஆர்டர் #{no} பற்றிய அந்தக் கேள்வி முடிந்துவிட்டது. மாற்றம் வேண்டுமென்றால் எழுதுங்கள்.",
         "hi": "ऑर्डर #{no} का वह सवाल बंद हो चुका है। बदलाव चाहिए तो यहाँ लिखिए।"},
+    "shipped": {
+        "en": "Your parts for order #{no} have been sent with {carrier}.",
+        "ta": "ஆர்டர் #{no} பாகங்கள் {carrier} மூலம் அனுப்பப்பட்டன.",
+        "hi": "ऑर्डर #{no} के पार्ट {carrier} से भेज दिए गए हैं।"},
+    "tracking": {
+        "en": "Tracking number: {number}", "ta": "டிராக்கிங் எண்: {number}",
+        "hi": "ट्रैकिंग नंबर: {number}"},
+    "delivered": {
+        "en": "Your parts for order #{no} were delivered. Write here if anything is wrong.",
+        "ta": "ஆர்டர் #{no} பாகங்கள் வந்து சேர்ந்தன. ஏதாவது பிரச்சனை என்றால் இங்கே எழுதுங்கள்.",
+        "hi": "ऑर्डर #{no} के पार्ट पहुँच गए हैं। कोई दिक्कत हो तो यहाँ लिखिए।"},
+    "ask_address": {
+        "en": "Where should we send order #{no}? Add your address here: {link}",
+        "ta": "ஆர்டர் #{no} எங்கே அனுப்ப வேண்டும்? உங்கள் முகவரியை இங்கே சேர்க்கவும்: {link}",
+        "hi": "ऑर्डर #{no} कहाँ भेजें? अपना पता यहाँ डालिए: {link}"},
     "ready": {
         "en": "Your parts for order #{no} are ready to collect.",
         "ta": "ஆர்டர் #{no} பாகங்கள் தயார். வந்து வாங்கிக்கொள்ளலாம்.",

@@ -5,12 +5,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { useApp } from "@/components/AppShell";
+import { FiguresLoading } from "@/components/Loading";
 import { PageBar } from "@/components/PageBar";
 import { CATEGORIES } from "@/components/categories";
 import { LANGUAGE } from "@/components/shop/OrderSheet";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
-import { Skeleton } from "@/components/ui/skeleton";
 import { loadSummary, rupees, type Range, type Summary } from "@/lib/api";
 
 const dayName = new Intl.DateTimeFormat("en-IN", {
@@ -90,14 +90,7 @@ export function OverviewPage() {
           </Button>
         </div>
       ) : !data ? (
-        <div
-          role="status"
-          aria-label="Loading figures"
-          className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6"
-        >
-          <Skeleton className="h-96 rounded-2xl" />
-          <Skeleton className="h-56 rounded-2xl" />
-        </div>
+        <FiguresLoading />
       ) : (
         <Figures data={data.found} range={data.range} />
       )}

@@ -1,10 +1,14 @@
 "use client";
 
-import { Copy } from "lucide-react";
+import { cn } from "cn";
+import { Copy, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { PanelLoading } from "@/components/Loading";
 import { PageBar } from "@/components/PageBar";
+import { LoginId } from "@/components/shop/AccountPage";
 import { field } from "@/components/shop/PartForm";
+import { ROLES } from "@/components/shop/roles";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,12 +17,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   addPerson,
   changePerson,
   loadTeam,
-  renamePerson,
+  newPassword,
   when,
   type NewPassword,
   type Person,
@@ -27,16 +30,16 @@ import {
 const says = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
 
-/** Who can sign in, each with their own password. */
+/** Who can sign in and what each of them may do. */
 export function TeamPage() {
   const [people, setPeople] = useState<Person[] | null>(null);
-  const [name, setName] = useState("");
+  const [editing, setEditing] = useState<Person | "new" | null>(null);
   const [made, setMade] = useState<NewPassword | null>(null);
-  const [renaming, setRenaming] = useState<Person | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setError(null);
     try {
       setPeople(await loadTeam());
     } catch (problem) {
@@ -47,12 +50,11 @@ export function TeamPage() {
 
   const act = async (work: () => Promise<void>) => {
     setBusy(true);
-    setError(null);
     try {
       await work();
       await load();
     } catch (problem) {
-      setError(says(problem));
+      toast.error(says(problem));
     } finally {
       setBusy(false);
     }
@@ -60,81 +62,71 @@ export function TeamPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageBar title="Team" />
+      <PageBar title="Team">
+        <Button size="sm" onClick={() => setEditing("new")}>
+          <Plus aria-hidden="true" />
+          Add person
+        </Button>
+      </PageBar>
       <main className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
-          <p className="text-muted-foreground">
-            Give each person their own password, so an order's history shows who did what. They can
-            do everything except change this page and Bill setup.
+          <p className="mb-6 text-muted-foreground">
+            Everyone signs in with their own login ID and password, so an order's history shows who
+            did what. Their role decides what they can open and change.
           </p>
-          <form
-            className="mt-5 flex items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void act(async () => {
-                setMade(await addPerson(name.trim()));
-                setName("");
-              });
-            }}
-          >
-            <label className="grid flex-1 gap-1.5 font-medium">
-              Name
-              <input
-                value={name}
-                required
-                minLength={2}
-                maxLength={40}
-                autoComplete="off"
-                onChange={(event) => setName(event.target.value)}
-                className={field}
-              />
-            </label>
-            <Button type="submit" disabled={busy} className="h-10">
-              Add person
-            </Button>
-          </form>
           {error && (
-            <p role="alert" className="mt-3 text-destructive">
-              {error}
-            </p>
+            <div role="alert" className="space-y-3">
+              <p>{error}</p>
+              <Button variant="outline" onClick={() => void load()}>
+                Try again
+              </Button>
+            </div>
           )}
           {!people ? (
-            !error && <Skeleton className="mt-6 h-28" />
+            !error && <PanelLoading label="Loading the team" />
           ) : people.length === 0 ? (
-            <p className="mt-8 font-medium">Only the owner can sign in so far.</p>
+            <p className="font-medium">Only you can sign in so far.</p>
           ) : (
-            <ul className="mt-6 divide-y rounded-xl shadow-card">
+            <ul className="divide-y rounded-xl shadow-card">
               {people.map((person) => (
                 <li
                   key={person.id}
                   className="flex flex-wrap items-center gap-2 px-4 py-3 max-sm:[&>button]:flex-1"
                 >
                   <div className="mr-auto min-w-0 max-sm:basis-full">
-                    <p className="font-medium wrap-anywhere">{person.name}</p>
+                    <p className="font-medium wrap-anywhere">
+                      {person.name}
+                      <span className="ml-2 font-normal text-muted-foreground">
+                        {ROLES[person.role].label}
+                      </span>
+                    </p>
                     <p className="text-[0.8125rem] text-muted-foreground">
+                      {person.login ? `ID ${person.login}. ` : "No login ID yet. "}
                       {!person.active
-                        ? "Can't sign in"
-                        : person.last_seen
-                          ? `Last here ${when(person.last_seen)}`
-                          : "Hasn't signed in yet"}
+                        ? "Can't sign in."
+                        : !person.ready
+                          ? "Needs a password."
+                          : person.last_seen
+                            ? `Last here ${when(person.last_seen)}.`
+                            : "Hasn't signed in yet."}
                     </p>
                   </div>
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    aria-label={`Rename ${person.name}`}
-                    onClick={() => setRenaming(person)}
+                    aria-label={`Edit ${person.name}`}
+                    onClick={() => setEditing(person)}
                   >
-                    Rename
+                    Edit
                   </Button>
-                  {person.active && (
+                  {person.active && person.login && (
                     <Button
                       size="sm"
                       variant="ghost"
                       disabled={busy}
                       aria-label={`New password for ${person.name}`}
-                      onClick={() => void act(async () => setMade(await changePerson(person.id)))}
+                      onClick={() => void act(async () => setMade(await newPassword(person.id)))}
                     >
                       New password
                     </Button>
@@ -146,7 +138,7 @@ export function TeamPage() {
                     aria-label={`${person.active ? "Turn off" : "Turn on"} ${person.name}`}
                     onClick={() =>
                       void act(async () => {
-                        await changePerson(person.id, !person.active);
+                        await changePerson(person.id, { active: !person.active });
                         toast(
                           person.active
                             ? `${person.name} is signed out everywhere`
@@ -164,69 +156,150 @@ export function TeamPage() {
         </div>
       </main>
 
-      <Dialog open={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
-        <DialogContent className="sm:max-w-md">
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg">Rename {renaming?.name}</DialogTitle>
+            <DialogTitle className="text-lg">
+              {editing === "new" || !editing ? "Add a person" : `Edit ${editing.name}`}
+            </DialogTitle>
             <DialogDescription>
-              Their password stays the same. Past orders show the new name too.
+              {editing === "new"
+                ? "You get a password to pass on. They can change it after signing in."
+                : "Their password stays the same. A new role counts right away."}
             </DialogDescription>
           </DialogHeader>
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const to = String(new FormData(event.currentTarget).get("name")).trim();
-              const person = renaming!;
-              setRenaming(null);
-              void act(async () => void (await renamePerson(person.id, to)));
-            }}
-          >
-            <label className="grid flex-1 gap-1.5 font-medium">
-              New name
-              <input
-                name="name"
-                required
-                minLength={2}
-                maxLength={40}
-                autoComplete="off"
-                defaultValue={renaming?.name}
-                className={field}
-              />
-            </label>
-            <Button type="submit" className="h-10">
-              Save
-            </Button>
-          </form>
+          {editing && (
+            <Form
+              person={editing === "new" ? null : editing}
+              onSaved={(fresh) => {
+                setEditing(null);
+                if (fresh) setMade(fresh);
+                else toast.success("Saved");
+                void load();
+              }}
+            />
+          )}
         </DialogContent>
       </Dialog>
 
       <Dialog open={made !== null} onOpenChange={(open) => !open && setMade(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg">Password for {made?.name}</DialogTitle>
+            <DialogTitle className="text-lg">Sign-in for {made?.name}</DialogTitle>
             <DialogDescription>
-              Copy it now. It isn't shown again, but you can always make a new one.
+              Pass both on now. The password isn't shown again, but you can always make a new one.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex items-center gap-2 rounded-lg bg-muted p-1.5 pl-3">
-            <code className="min-w-0 flex-1 font-mono text-base break-all">{made?.password}</code>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void navigator.clipboard.writeText(made?.password ?? "").then(
-                  () => toast.success("Copied"),
-                  () => toast.error("Couldn't copy. Select it and copy it."),
+          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-5 gap-y-2 rounded-lg bg-muted px-4 py-3">
+            <dt className="text-muted-foreground">Login ID</dt>
+            <dd>
+              <code className="font-mono text-base break-all">{made?.login}</code>
+            </dd>
+            <dt className="text-muted-foreground">Password</dt>
+            <dd>
+              <code className="font-mono text-base break-all">{made?.password}</code>
+            </dd>
+          </dl>
+          <Button
+            variant="outline"
+            className="h-10"
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(
+                  `Sign in at ${location.origin}/login\nLogin ID: ${made?.login}\nPassword: ${made?.password}`,
                 )
-              }
-            >
-              <Copy aria-hidden="true" />
-              Copy
-            </Button>
-          </div>
+                .then(
+                  () => toast.success("Copied"),
+                  () => toast.error("Couldn't copy. Select them and copy."),
+                )
+            }
+          >
+            <Copy aria-hidden="true" />
+            Copy both
+          </Button>
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function Form(props: { person: Person | null; onSaved: (fresh: NewPassword | null) => void }) {
+  const { person } = props;
+  const [role, setRole] = useState<Person["role"]>(person?.role ?? "counter");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const to = {
+          name: String(form.get("name")).trim(),
+          login: String(form.get("login")).trim(),
+          role,
+        };
+        setBusy(true);
+        setError(null);
+        try {
+          if (person) {
+            await changePerson(person.id, to);
+            props.onSaved(null);
+          } else props.onSaved(await addPerson(to));
+        } catch (problem) {
+          setError(says(problem));
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="grid gap-1.5 font-medium">
+        Name
+        <input
+          name="name"
+          required
+          minLength={2}
+          maxLength={40}
+          autoComplete="off"
+          defaultValue={person?.name}
+          className={field}
+        />
+      </label>
+      <LoginId value={person?.login ?? undefined} />
+      <fieldset>
+        <legend className="mb-1.5 font-medium">Role</legend>
+        <div className="divide-y overflow-hidden rounded-lg shadow-control">
+          {(["counter", "stock", "manager"] as const).map((id) => (
+            <label
+              key={id}
+              className={cn(
+                "flex cursor-pointer gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent has-focus-visible:bg-accent",
+                role === id && "bg-accent",
+              )}
+            >
+              <input
+                type="radio"
+                name="role"
+                value={id}
+                checked={role === id}
+                onChange={() => setRole(id)}
+                className="mt-1 size-4 shrink-0 accent-foreground"
+              />
+              <span>
+                <span className="block font-medium">{ROLES[id].label}</span>
+                <span className="text-[0.8125rem] text-muted-foreground">{ROLES[id].does}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      <Button type="submit" disabled={busy} className="h-10 w-full">
+        {person ? "Save" : "Add person"}
+      </Button>
+    </form>
   );
 }

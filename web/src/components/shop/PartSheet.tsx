@@ -84,7 +84,8 @@ function Body(props: {
   reload: () => void;
 }) {
   const { part, fits, names, sold_30d, orders, changes } = props.detail;
-  const { setPart } = useApp();
+  const { setPart, can } = useApp();
+  const edits = can("parts");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -111,20 +112,22 @@ function Body(props: {
         {!part.active && (
           <p className="border-b bg-muted px-5 py-3">Archived. Customers can't see or order it.</p>
         )}
-        <div className="border-b p-5">
-          <PhotoField
-            src={part.image && photoUrl(part, false)}
-            alt={`Photo of ${part.name}`}
-            busy={busy}
-            onRemove={() => void run(async () => saved(await removePhoto(part.id)))}
-            onPick={(file) =>
-              void run(async () => {
-                saved(await savePhoto(part.id, await shrink(file)));
-                toast.success("Photo saved");
-              })
-            }
-          />
-        </div>
+        {edits && (
+          <div className="border-b p-5">
+            <PhotoField
+              src={part.image && photoUrl(part, false)}
+              alt={`Photo of ${part.name}`}
+              busy={busy}
+              onRemove={() => void run(async () => saved(await removePhoto(part.id)))}
+              onPick={(file) =>
+                void run(async () => {
+                  saved(await savePhoto(part.id, await shrink(file)));
+                  toast.success("Photo saved");
+                })
+              }
+            />
+          </div>
+        )}
         <dl className="grid grid-cols-3 divide-x border-b">
           {[
             [
@@ -145,20 +148,32 @@ function Body(props: {
           ))}
         </dl>
 
-        <Section title="Change the stock">
-          <StockMove part={part} onSaved={saved} />
-        </Section>
+        {Boolean(part.held) && (
+          <p className="border-b bg-muted px-5 py-3">
+            {part.held} of these {part.held === 1 ? "is" : "are"} kept for customers who are
+            deciding, for up to 24 hours.
+          </p>
+        )}
+        {can("stock") && (
+          <Section title="Change the stock">
+            <StockMove part={part} onSaved={saved} />
+          </Section>
+        )}
 
         <Section title="Details">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 tabular-nums">
             {[
               ["Shelf", part.location || "Not set"],
-              [
-                "Cost",
-                part.cost_paise == null || margin === null
-                  ? "Not set"
-                  : `${rupees(part.cost_paise)}, so ${rupees(Math.abs(margin))} ${margin < 0 ? "lost" : "earned"} on each`,
-              ],
+              ...(edits
+                ? [
+                    [
+                      "Cost",
+                      part.cost_paise == null || margin === null
+                        ? "Not set"
+                        : `${rupees(part.cost_paise)}, so ${rupees(Math.abs(margin))} ${margin < 0 ? "lost" : "earned"} on each`,
+                    ],
+                  ]
+                : []),
               ["Low at", `${part.min_stock} or fewer`],
               ["Sold by the", part.unit],
               ...(part.notes ? [["Notes", part.notes]] : []),
@@ -182,7 +197,7 @@ function Body(props: {
                 className="flex h-7 items-center gap-1 rounded-md bg-muted px-2.5 text-[0.8125rem]"
               >
                 <span lang={item.language}>{item.alias}</span>
-                {names.length > 1 && (
+                {edits && names.length > 1 && (
                   <button
                     type="button"
                     disabled={busy}
@@ -198,36 +213,38 @@ function Body(props: {
               </li>
             ))}
           </ul>
-          <form
-            className="mt-3 flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run(async () => {
-                props.setDetail(await addPartName(part.id, name));
-                setName("");
-              });
-            }}
-          >
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              minLength={2}
-              maxLength={60}
-              required
-              aria-label="Another name customers use"
-              placeholder="Add another name"
-              className={field}
-            />
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={busy || name.trim().length < 2}
-              className="h-10"
+          {edits && (
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  props.setDetail(await addPartName(part.id, name));
+                  setName("");
+                });
+              }}
             >
-              <Plus aria-hidden="true" />
-              Add
-            </Button>
-          </form>
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                minLength={2}
+                maxLength={60}
+                required
+                aria-label="Another name customers use"
+                placeholder="Add another name"
+                className={field}
+              />
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={busy || name.trim().length < 2}
+                className="h-10"
+              >
+                <Plus aria-hidden="true" />
+                Add
+              </Button>
+            </form>
+          )}
         </Section>
 
         <Section title="Fits">
@@ -299,26 +316,28 @@ function Body(props: {
           )}
         </Section>
       </div>
-      <div className="flex shrink-0 justify-between gap-2 border-t px-5 py-3">
-        <Button
-          variant="ghost"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              saved(await updatePart(part.id, { active: !part.active }));
-              toast.success(part.active ? `${part.name} archived` : `${part.name} is back`);
-            })
-          }
-          className="-ml-3 text-muted-foreground"
-        >
-          {part.active ? <Archive aria-hidden="true" /> : <ArchiveRestore aria-hidden="true" />}
-          {part.active ? "Archive" : "Put back in the shop"}
-        </Button>
-        <Button onClick={() => setEditing(true)}>
-          <Pencil aria-hidden="true" />
-          Edit part
-        </Button>
-      </div>
+      {edits && (
+        <div className="flex shrink-0 justify-between gap-2 border-t px-5 py-3">
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                saved(await updatePart(part.id, { active: !part.active }));
+                toast.success(part.active ? `${part.name} archived` : `${part.name} is back`);
+              })
+            }
+            className="-ml-3 text-muted-foreground"
+          >
+            {part.active ? <Archive aria-hidden="true" /> : <ArchiveRestore aria-hidden="true" />}
+            {part.active ? "Archive" : "Put back in the shop"}
+          </Button>
+          <Button onClick={() => setEditing(true)}>
+            <Pencil aria-hidden="true" />
+            Edit part
+          </Button>
+        </div>
+      )}
       <PartForm
         open={editing}
         editing={props.detail}

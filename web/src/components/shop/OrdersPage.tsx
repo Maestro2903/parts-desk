@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
 import { SearchBox } from "@/components/Catalogue";
+import { ChatLoading, OrderLoading, QueueLoading } from "@/components/Loading";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { NEWS, PayStatus } from "@/components/shop/Money";
@@ -14,7 +15,6 @@ import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
 import { Status, StatusTab } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   ApiError,
   approveOrder,
@@ -68,6 +68,7 @@ const FILTERS: Partial<Record<OrderStatus, [Only, string][]>> = {
   confirmed: [
     ["all", "All"],
     ["to_give", "To hand over"],
+    ["on_way", "On the way"],
     ["unpaid", "Not paid"],
   ],
 };
@@ -76,20 +77,23 @@ const NONE: Partial<Record<Only, string>> = {
   look: "Nothing needs a look.",
   back: "Nobody is waiting for parts that have come in.",
   to_give: "Nothing is waiting to be handed over.",
+  on_way: "No parcel is on the way.",
   unpaid: "Everyone has paid.",
 };
 
 export function OrdersPage() {
-  const { parts } = useApp();
+  const { parts, can } = useApp();
   const [taking, setTaking] = useState(false);
   const [made, setMade] = useState("");
   return (
     <div className="flex h-full flex-col">
       <PageBar title="Orders">
-        <Button onClick={() => setTaking(true)}>
-          <Plus aria-hidden="true" />
-          New order
-        </Button>
+        {can("sell") && (
+          <Button onClick={() => setTaking(true)}>
+            <Plus aria-hidden="true" />
+            New order
+          </Button>
+        )}
       </PageBar>
       <OrdersDesk key={made} />
       <NewOrder
@@ -108,7 +112,7 @@ export function OrdersPage() {
 }
 
 function OrdersDesk() {
-  const { parts, reloadParts, setWaiting } = useApp();
+  const { parts, reloadParts, setWaiting, can } = useApp();
   const [tab, setTab] = useState<OrderStatus>("awaiting_approval");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -289,7 +293,8 @@ function OrdersDesk() {
       now = next;
       setOpened((was) => (was?.order.id === next.id ? { ...was, order: next } : was));
       await reload();
-      if (next.status !== order.status) reloadParts();
+      // An offer keeps parts back, so the free stock changes too.
+      if (next.status !== order.status || next.held_until !== order.held_until) reloadParts();
     } catch (problem) {
       const code = problem instanceof ApiError ? problem.code : undefined;
       if (code === "price_changed") {
@@ -329,7 +334,7 @@ function OrdersDesk() {
   onKey.current = (event) => {
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, [role=dialog], [role=menu]")) return;
-    const pending = opened?.order.status === "awaiting_approval" && !busy;
+    const pending = opened?.order.status === "awaiting_approval" && !busy && can("sell");
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       if (pending && !blockerFor(opened.order)) approve();
     } else if (event.metaKey || event.ctrlKey || event.altKey) {
@@ -394,7 +399,7 @@ function OrdersDesk() {
           ))}
         </div>
         {filters && queue && (
-          <div role="group" aria-label="Show only" className="flex gap-1.5 px-3 pt-2.5">
+          <div role="group" aria-label="Show only" className="flex flex-wrap gap-1.5 px-3 pt-2.5">
             {filters.map(([id, label]) => (
               <button
                 key={id}
@@ -422,11 +427,7 @@ function OrdersDesk() {
               </Button>
             </div>
           ) : !queue ? (
-            <div className="space-y-2 p-3" role="status" aria-label="Loading orders">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <Skeleton key={i} className="h-18" />
-              ))}
-            </div>
+            <QueueLoading label="Loading orders" />
           ) : orders.length === 0 ? (
             <div className="space-y-3 p-4">
               <p className="font-medium">
@@ -488,14 +489,21 @@ function OrdersDesk() {
                     ) : tab === "confirmed" ? (
                       order.payable && (
                         <span className="col-span-2 flex flex-wrap gap-x-3 pt-0.5 text-[0.8125rem] text-muted-foreground">
-                          <PayStatus state={order.unpaid ? "unpaid" : "paid"} plain />
-                          {order.handed_over
-                            ? "Handed over"
-                            : order.ready
-                              ? order.delivery
-                                ? "Out for delivery"
-                                : "Ready to collect"
-                              : "To pack"}
+                          <PayStatus
+                            state={order.part_paid ? "part" : order.unpaid ? "unpaid" : "paid"}
+                            plain
+                          />
+                          {order.delivered
+                            ? "Delivered"
+                            : order.on_way
+                              ? "On the way"
+                              : order.handed_over
+                                ? "Handed over"
+                                : order.delivery
+                                  ? "To send"
+                                  : order.ready
+                                    ? "Ready to collect"
+                                    : "To pack"}
                         </span>
                       )
                     ) : (
@@ -592,14 +600,7 @@ function OrdersDesk() {
             {error}
           </p>
         ) : selected || !queue ? (
-          <div
-            className="mx-auto w-full max-w-2xl space-y-5 p-7"
-            role="status"
-            aria-label="Loading order"
-          >
-            <Skeleton className="h-8 w-44" />
-            <Skeleton className="h-72" />
-          </div>
+          <OrderLoading />
         ) : (
           <p className="m-auto max-w-[40ch] p-6 text-center text-muted-foreground">
             Orders open here as customers send them.
@@ -608,7 +609,11 @@ function OrdersDesk() {
       </main>
 
       <aside aria-label="Messages and history" className="hidden h-full min-h-0 border-l xl:flex">
-        {opened && <SidePanel {...opened} onSent={sent} />}
+        {opened ? (
+          <SidePanel {...opened} onSent={sent} />
+        ) : (
+          !error && (selected || !queue) && <ChatLoading className="w-full px-3 pt-16" />
+        )}
       </aside>
     </div>
   );
