@@ -11,7 +11,10 @@ export const day = (iso: string) => date.format(new Date(iso));
 
 const soft = "text-[#5d6464]";
 
-/** A bill on screen, white in dark mode too. The PDF is drawn from the same details. */
+/**
+ * A bill on screen, white in dark mode too. With room it is an A4 page, and on a phone a card that
+ * needs no zooming. The PDF is drawn from the same details.
+ */
 export function BillPaper(props: {
   bill: BillData;
   status?: string;
@@ -39,9 +42,10 @@ export function BillPaper(props: {
   return (
     <article
       aria-label={`${bill.title} ${bill.number}`}
-      className="@container rounded-2xl bg-white text-[0.8125rem] leading-relaxed text-[#181a1b] tabular-nums shadow-card print:rounded-none print:shadow-none"
+      className="@container mx-auto w-full max-w-[210mm] text-[0.8125rem] leading-relaxed text-[#181a1b] tabular-nums"
     >
-      <div className="p-5 @lg:p-8">
+      {/* 141.43% of the width is the height of A4. A long bill grows past it. */}
+      <div className="flex flex-col rounded-2xl bg-white p-5 shadow-card @lg:min-h-[141.43cqw] @lg:rounded-[3px] @lg:p-[7.5cqw] print:min-h-0! print:rounded-none print:p-0! print:shadow-none">
         {bill.tax_mode === "composition" && (
           <p className={cn("mb-4 text-center text-xs", soft)}>
             Composition taxable person, not eligible to collect tax on supplies
@@ -59,7 +63,7 @@ export function BillPaper(props: {
             <img
               src={logoUrl(shop.logo)}
               alt=""
-              className="h-12 max-w-32 shrink-0 object-contain object-right-top @lg:h-14"
+              className="h-10 max-w-36 shrink-0 object-contain object-right-top @lg:h-14 @lg:max-w-52"
             />
           )}
         </header>
@@ -185,10 +189,20 @@ export function BillPaper(props: {
           )}
         </div>
 
-        {(shop.footer || gst) && (
-          <footer className={cn("mt-6 border-t border-[#e4e8e7] pt-4", soft)}>
-            {shop.footer && <p className="wrap-anywhere whitespace-pre-line">{shop.footer}</p>}
-            {gst && <p>Prices include GST. Tax payable on reverse charge: No.</p>}
+        {(shop.footer || bill.tax_mode !== "none") && (
+          <footer className="mt-auto pt-6">
+            <div className="flex items-end justify-between gap-8 border-t border-[#e4e8e7] pt-4">
+              <div className={cn("min-w-0 self-start", soft)}>
+                {shop.footer && <p className="wrap-anywhere whitespace-pre-line">{shop.footer}</p>}
+                {gst && <p>Prices include GST. Tax payable on reverse charge: No.</p>}
+              </div>
+              {bill.tax_mode !== "none" && (
+                <div className="hidden shrink-0 text-right @lg:block">
+                  <p className="max-w-56 font-medium wrap-anywhere">For {shop.name}</p>
+                  <p className={cn("mt-12", soft)}>Authorised signatory</p>
+                </div>
+              )}
+            </div>
           </footer>
         )}
       </div>

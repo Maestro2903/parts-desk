@@ -80,7 +80,7 @@ def draw(data: dict, logo: bytes | None, status: str = "") -> bytes:
     top = pdf.get_y()
     if logo:
         across, tall = Image.open(BytesIO(logo)).size
-        wide = min(34, 18 * across / tall)
+        wide = min(46, 16 * across / tall)
         pdf.image(logo, x=left + width - wide, y=top, w=wide)
     pdf.set_xy(left, top)
     pdf.write_in(20, True)
@@ -122,16 +122,24 @@ def draw(data: dict, logo: bytes | None, status: str = "") -> bytes:
     _lines(pdf, data)
     _totals(pdf, data)
 
-    if pdf.get_y() > pdf.h - 55:
-        pdf.add_page()
-    pdf.ln(8)
-    y = pdf.get_y()
     pdf.write_in(9, colour=SOFT)
     notes = [shop["footer"], "Prices include GST." if mode == "regular" else "",
              "Half of the GST is CGST and half is SGST."
              if mode == "regular" and not data["igst"] else "",
              "Tax payable on reverse charge: No" if mode == "regular" else ""]
-    for text in filter(None, notes):
+    notes = [text for text in notes if text]
+    tall = 4.8 * sum(len(pdf.multi_cell(width * 0.58, 4.8, text, dry_run=True, output="LINES"))
+                     for text in notes)
+    tall = max(tall, 25 if mode != "none" else 0)
+    # The notes and the signature sit at the foot of the page, like on a printed bill form.
+    foot = pdf.h - 24 - tall
+    if pdf.get_y() + 8 > foot:
+        pdf.add_page()
+    y = max(foot, pdf.get_y())
+    if tall:
+        pdf.line(left, y - 4, left + width, y - 4)
+    pdf.set_y(y)
+    for text in notes:
         pdf.multi_cell(width * 0.58, 4.8, text, align="L", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     if mode != "none":
         pdf.set_xy(left + width * 0.62, y)

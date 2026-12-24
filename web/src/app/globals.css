@@ -49,6 +49,8 @@
   --lift-card:
     0 0 0 1px var(--edge), 0 1px 2px -1px rgb(18 28 24 / 0.08), 0 2px 4px rgb(18 28 24 / 0.04);
   --lift-control: 0 0 0 1px rgb(18 28 24 / 0.12), 0 1px 2px rgb(18 28 24 / 0.08);
+  /* Drawn inside, so a bordered button is as tall as a filled one. */
+  --lift-outline: inset 0 0 0 1px rgb(18 28 24 / 0.16), 0 1px 2px rgb(18 28 24 / 0.06);
   --lift-bubble: 0 1px 1px rgb(18 40 30 / 0.07), 0 1px 3px rgb(18 40 30 / 0.07);
   --lift-flyout:
     0 0 0 1px var(--edge), 0 4px 8px rgb(18 28 24 / 0.06), 0 12px 32px rgb(18 28 24 / 0.12);
@@ -89,6 +91,7 @@
   --edge: rgb(255 255 255 / 0.09);
   --lift-card: 0 0 0 1px var(--edge);
   --lift-control: 0 0 0 1px rgb(255 255 255 / 0.13);
+  --lift-outline: inset 0 0 0 1px rgb(255 255 255 / 0.13);
   --lift-bubble: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
   --lift-flyout: 0 0 0 1px rgb(255 255 255 / 0.12), 0 16px 40px rgb(0 0 0 / 0.6);
 }
@@ -133,6 +136,7 @@
   --color-look-soft: var(--look-soft);
   --shadow-card: var(--lift-card);
   --shadow-control: var(--lift-control);
+  --shadow-outline: var(--lift-outline);
   --shadow-flyout: var(--lift-flyout);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   /* How a drawer moves on a phone: off quickly, then a long soft stop. */

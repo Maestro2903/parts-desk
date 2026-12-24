@@ -78,6 +78,9 @@ test("printing a bill loads the PDF itself", async ({ staff }) => {
   await staff.getByRole("button", { name: "Print" }).click();
   expect((await file).headers()["content-type"]).toBe("application/pdf");
   await expect(staff.locator("iframe[src^=blob]")).toHaveCount(1);
+  // With room, the bill has the shape of an A4 page.
+  const page = (await staff.getByRole("article").locator("> div").boundingBox())!;
+  expect(page.height / page.width).toBeCloseTo(297 / 210, 1);
   await expect(staff.getByText("The bill didn't load")).toHaveCount(0);
 });
 
@@ -88,12 +91,15 @@ test("the list of states opens under its box and scrolls", async ({ staff }) => 
   await box.scrollIntoViewIfNeeded();
   const under = (await box.boundingBox())!;
   await box.click();
-  const list = (await staff.getByRole("listbox").boundingBox())!;
-  expect(list.height).toBeLessThanOrEqual(330);
-  const apart = list.y > under.y ? list.y - under.y - under.height : under.y - list.y - list.height;
-  expect(apart).toBeGreaterThanOrEqual(0);
-  expect(apart).toBeLessThan(12);
-  await staff.keyboard.type("Kera");
-  await staff.keyboard.press("Enter");
+  // It slides into place, so this looks until it has settled.
+  await expect(async () => {
+    const list = (await staff.getByRole("listbox").boundingBox())!;
+    expect(list.height).toBeLessThanOrEqual(330);
+    const below = list.y > under.y;
+    const apart = below ? list.y - under.y - under.height : under.y - list.y - list.height;
+    expect(apart).toBeGreaterThanOrEqual(0);
+    expect(apart).toBeLessThan(12);
+  }).toPass({ timeout: 10_000 });
+  await staff.getByRole("option", { name: "Kerala" }).click();
   await expect(box).toContainText("Kerala");
 });

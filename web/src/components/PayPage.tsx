@@ -141,7 +141,7 @@ export function PayPage({ token }: { token: string }) {
       <div
         className={cn(
           "mx-auto grid max-w-xl gap-5 px-4 py-6 sm:py-10 print:block print:max-w-none print:p-0",
-          "lg:max-w-5xl lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-8",
+          "lg:max-w-6xl lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-8",
         )}
       >
         <div className="space-y-5 lg:sticky lg:top-10 print:hidden">

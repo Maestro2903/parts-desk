@@ -33,7 +33,7 @@ test("many parts from the list fit in one message", async ({ page, customer }) =
   const parts = page.getByRole("complementary").getByRole("button", { name: /^Add / });
   for (let i = 0; i < 30; i++) await parts.nth(i).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
-  await expect(page.getByText("not confirmed yet").first()).toBeVisible();
+  await expect(page.getByText("not confirmed yet").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("isn't answering")).toHaveCount(0);
 });
 

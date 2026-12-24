@@ -122,3 +122,33 @@ test("a long chat still scrolls to a message that was just sent", async ({
   await staff.keyboard.press("Enter");
   await expect(side.locator(".thread").getByText("The newest one")).toBeInViewport({ ratio: 1 });
 });
+
+test("approve and decline line up, and approving shows progress", async ({ staff }) => {
+  const order = await newOrder();
+  await staff.goto(`/shop?order=${order.id}`);
+  const approve = staff.getByRole("button", { name: /^Approve/ });
+  const decline = staff.getByRole("button", { name: "Decline", exact: true });
+  await expect(approve).toBeEnabled();
+  for (const width of [390, 1440]) {
+    await staff.setViewportSize({ width, height: 844 });
+    const [one, two] = [(await approve.boundingBox())!, (await decline.boundingBox())!];
+    expect(two.y).toBeCloseTo(one.y, 1);
+    expect(two.height).toBeCloseTo(one.height, 1);
+    if (width < 640) expect(two.width).toBeCloseTo(one.width, 1);
+    // The border is drawn inside, so it adds nothing to the height.
+    expect(await decline.evaluate((b) => getComputedStyle(b).boxShadow)).toMatch(/1px inset/);
+  }
+  const before = (await approve.boundingBox())!.width;
+  let answer = () => {};
+  const wait = new Promise<void>((done) => (answer = done));
+  await staff.route("**/approve", async (route) => {
+    await wait;
+    await route.continue();
+  });
+  await staff.keyboard.press("ControlOrMeta+Enter");
+  await expect(approve).toHaveAttribute("aria-busy", "true");
+  await expect(approve).toBeDisabled();
+  expect((await approve.boundingBox())!.width).toBeCloseTo(before, 1);
+  answer();
+  await expect(approve).toHaveCount(0);
+});

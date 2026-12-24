@@ -167,7 +167,7 @@ export function PanelLoading({ label, rows = 3 }: { label: string; rows?: number
 export function BillLoading() {
   return (
     <main
-      className="mx-auto grid max-w-xl gap-5 px-4 py-6 sm:py-10 lg:max-w-5xl lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-8"
+      className="mx-auto grid max-w-xl gap-5 px-4 py-6 sm:py-10 lg:max-w-6xl lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-8"
       role="status"
       aria-label="Loading"
     >

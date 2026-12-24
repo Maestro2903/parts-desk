@@ -124,6 +124,7 @@ function OrdersDesk() {
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState(false);
   // A quantity in a box that isn't saved yet. Nothing can be approved until it is.
   const [typing, setTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -332,7 +333,9 @@ function OrdersDesk() {
   const at = orders.findIndex((order) => order.id === selected);
   const next = orders.find((order) => order.id !== selected);
   const approve = () => {
-    if (!typing) void act(approveOrder);
+    if (typing || working.current) return;
+    setApproving(true);
+    void act(approveOrder).finally(() => setApproving(false));
   };
   const sent = async () => {
     if (!opened) return;
@@ -624,6 +627,7 @@ function OrdersDesk() {
                 }
                 parts={parts ?? []}
                 busy={busy}
+                approving={approving}
                 error={error}
                 declining={declining}
                 setDeclining={setDeclining}

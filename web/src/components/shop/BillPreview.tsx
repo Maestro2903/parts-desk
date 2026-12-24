@@ -60,7 +60,7 @@ export function BillPreview(props: {
             if (event.key === "ArrowLeft") step(-1);
             if (event.key === "ArrowRight") step(1);
           }}
-          className="flex h-dvh max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-auto sm:max-h-[min(92dvh,64rem)] sm:max-w-3xl sm:rounded-xl"
+          className="flex h-dvh max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-auto sm:max-h-[94dvh] sm:max-w-[min(54rem,calc(100vw-2rem))] sm:rounded-xl"
         >
           <header className="flex h-14 shrink-0 items-center gap-1.5 border-b pr-2 pl-4">
             <div className="mr-auto min-w-0">

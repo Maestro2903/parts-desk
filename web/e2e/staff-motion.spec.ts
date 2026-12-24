@@ -75,7 +75,11 @@ test("the focus ring shows for the keyboard only, and never touches the underlin
   const tabs = staff.getByRole("group", { name: "Show orders" });
   const tab = tabs.getByRole("button", { name: /^Confirmed/ });
   const ring = () => tab.evaluate((node) => getComputedStyle(node, "::before").boxShadow);
-  await tab.click();
+  // The buttons can be seen a moment before the page listens to the mouse.
+  await expect(async () => {
+    await tab.click();
+    expect(await staff.evaluate(() => "mouse" in document.documentElement.dataset)).toBe(true);
+  }).toPass();
   await staff.keyboard.press("Shift");
   await expect.poll(ring).toBe("none");
   await staff.keyboard.press("Tab");

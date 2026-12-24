@@ -101,6 +101,8 @@ long random token is the only key to that page.
 
 ![A saved bill open on the Bills page](images/bills.webp)
 
+A bill is an A4 page on a computer, on paper and in the PDF. On a phone it is a narrow card, so nobody has to zoom.
+
 | Way to pay | Who confirms it |
 |---|---|
 | Razorpay link: UPI, card or net banking | Razorpay. The order turns to paid and the bill goes out by itself |

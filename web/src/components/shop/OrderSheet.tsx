@@ -1,7 +1,7 @@
 import { useRows } from "@/lib/rows";
 import NumberFlow from "@number-flow/react";
 import { cn } from "cn";
-import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
+import { Copy, Loader2, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
@@ -11,6 +11,7 @@ import { Money } from "@/components/shop/Money";
 import { Sending } from "@/components/shop/Sending";
 import { PartPicker } from "@/components/shop/PartPicker";
 import { PartPhoto } from "@/components/PartPhoto";
+import { Shortcut } from "@/components/Shortcut";
 import { Status } from "@/components/shop/Status";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +21,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
 import {
   inStock,
   rupees,
@@ -67,6 +67,8 @@ export function OrderSheet(props: {
   order: ShopOrder;
   parts: Part[];
   busy: boolean;
+  /** The busy step is the approval, so its button shows it. */
+  approving: boolean;
   error: string | null;
   declining: boolean;
   setDeclining: (open: boolean) => void;
@@ -306,7 +308,7 @@ export function OrderSheet(props: {
               ((undecided || silent) && !sells
                 ? "Someone at the counter answers and approves this order."
                 : null) ??
-              (silent ? "Ask once more, or finish the order yourself after a call." : null) ??
+              (silent ? "Ask again, or call and finish it." : null) ??
               (props.undelivered && !open
                 ? `The customer hasn't been told. ${props.undelivered} Call them instead.`
                 : null) ??
@@ -314,7 +316,7 @@ export function OrderSheet(props: {
                 ? (blocker ??
                   (inPerson
                     ? "Tell the customer yourself."
-                    : `The customer is told in ${LANGUAGE[order.language]}.`))
+                    : `The customer gets a message in ${LANGUAGE[order.language]}.`))
                 : order.status === "confirmed"
                   ? inPerson
                     ? "Taken in person. Tell the customer yourself."
@@ -324,12 +326,12 @@ export function OrderSheet(props: {
                     : `Declined: ${order.notes.join(", ")}${told}.`)}
           </p>
           {silent && sells ? (
-            <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
               <Button
                 variant="outline"
                 disabled={busy}
                 onClick={() => props.setDeclining(true)}
-                className="h-10 sm:h-9"
+                className="h-11 sm:h-9"
               >
                 Decline
               </Button>
@@ -337,54 +339,74 @@ export function OrderSheet(props: {
                 variant="outline"
                 disabled={busy}
                 onClick={props.onTakeOver}
-                className="h-10 sm:h-9"
+                className="h-11 sm:h-9"
               >
                 Finish it myself
               </Button>
               <Button
                 disabled={busy || !order.can_write}
                 onClick={props.onAskAgain}
-                className="h-10 sm:h-9 flex-1 px-5 sm:flex-none"
+                className="order-first col-span-2 h-11 sm:order-none sm:h-9"
               >
                 Ask again
               </Button>
             </div>
           ) : open ? (
-            <div className="flex w-full gap-2 sm:w-auto">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
               <Button
                 variant="outline"
                 disabled={busy}
                 onClick={() => props.setDeclining(true)}
-                className="h-10 sm:h-9"
+                aria-keyshortcuts="D"
+                className="h-11 px-4 hover:bg-destructive/10 hover:text-destructive sm:h-9 dark:hover:bg-destructive/15"
               >
                 Decline
-                <Kbd className="max-lg:hidden">D</Kbd>
+                <Shortcut keys="D" className="max-lg:hidden" />
               </Button>
               <Button
                 disabled={busy || blocker !== null || props.typing}
+                aria-busy={props.approving}
+                aria-keyshortcuts="Meta+Enter Control+Enter"
                 onClick={props.onApprove}
-                className="h-10 sm:h-9 flex-1 px-5 tabular-nums sm:flex-none"
+                className={cn(
+                  "relative h-11 px-4 tabular-nums sm:h-9",
+                  props.approving && "disabled:opacity-100",
+                )}
               >
-                Approve {rupees(order.total_paise)}
-                <Kbd className="bg-primary-foreground/15 text-primary-foreground max-lg:hidden">
-                  ⌘↵
-                </Kbd>
+                {/* The words stay to hold the width. A quick answer never shows the spinner. */}
+                <span
+                  className={cn(
+                    "flex items-center gap-2 transition-opacity",
+                    props.approving && "opacity-0 delay-200",
+                  )}
+                >
+                  Approve {rupees(order.total_paise)}
+                  <Shortcut mod keys="↵" className="max-lg:hidden" />
+                </span>
+                {props.approving && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute animate-in fill-mode-both delay-200 duration-150 fade-in-0"
+                  >
+                    <Loader2 className="animate-spin" />
+                  </span>
+                )}
               </Button>
             </div>
           ) : (
-            <div className="flex animate-rise gap-2">
+            <div className="grid w-full animate-rise auto-cols-fr grid-flow-col gap-2 empty:hidden sm:flex sm:w-auto">
               {order.status === "confirmed" && can("refund") && (
                 <Button
                   variant="outline"
                   disabled={busy}
                   onClick={() => setCancelling(true)}
-                  className="h-10 sm:h-9"
+                  className="h-11 sm:h-9"
                 >
                   Cancel order
                 </Button>
               )}
               {props.onNext && (
-                <Button autoFocus onClick={props.onNext} className="h-10 sm:h-9 px-5">
+                <Button autoFocus onClick={props.onNext} className="h-11 sm:h-9">
                   Next order
                 </Button>
               )}

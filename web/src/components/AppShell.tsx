@@ -34,9 +34,9 @@ import {
 import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
 import { CommandMenu } from "@/components/shop/CommandMenu";
+import { Shortcut } from "@/components/Shortcut";
 import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -256,7 +256,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Search className="size-4 shrink-0" aria-hidden="true" />
               <span className="mini:hidden">Go to</span>
-              <Kbd className="ml-auto mini:hidden">⌘K</Kbd>
+              <Shortcut mod keys="K" className="ml-auto mini:hidden" />
             </button>
           </Hint>
           <nav aria-label="Main" className="relative">

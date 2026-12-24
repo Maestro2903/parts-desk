@@ -1,6 +1,7 @@
 import { LogOut, Moon, PanelLeft, UserRound } from "lucide-react";
 import { toggleSidebar, type NavItem } from "@/components/AppShell";
 import { useTheme } from "next-themes";
+import { Shortcut } from "@/components/Shortcut";
 import { CATEGORIES } from "@/components/categories";
 import {
   CommandDialog,
@@ -9,7 +10,6 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandShortcut,
 } from "@/components/ui/command";
 import { rupees, type Part } from "@/lib/api";
 
@@ -66,7 +66,7 @@ export function CommandMenu(props: {
           >
             <PanelLeft aria-hidden="true" />
             Show or hide the sidebar labels
-            <CommandShortcut className="tracking-normal">⌘B</CommandShortcut>
+            <Shortcut mod keys="B" className="ml-auto" />
           </CommandItem>
           <CommandItem value="Sign out" onSelect={run(props.onLeave)}>
             <LogOut aria-hidden="true" />
