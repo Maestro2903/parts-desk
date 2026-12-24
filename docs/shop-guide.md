@@ -32,8 +32,8 @@ What each page does, and the rules behind orders, money and parcels.
 - `/shop/customers` lists who has ordered, how often and how much.
 - `/shop/whatsapp` shows whether WhatsApp is connected, and how to connect it.
 
-Shortcuts: Cmd+K to go anywhere, Cmd+B to shrink the sidebar. On `/shop`, arrows or J/K to move, Cmd+Enter to approve,
-D to decline, / to search.
+Shortcuts, with Ctrl in place of Cmd on Windows: Cmd+K to go anywhere, Cmd+B to shrink the sidebar. On `/shop`,
+arrows or J/K to move, Cmd+Enter to approve, D to decline, / to search. Rest the mouse on Approve or Decline to see its key.
 
 ## Stock
 
@@ -157,7 +157,7 @@ After approval:
 ### Turning on Razorpay
 
 To turn on Razorpay, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`, then add the webhook address and secret shown on
-`/shop/billing`. Set `CHAT_URL` if the chat address changes.
+`/shop/billing`. Set `CHAT_URL` and `STAFF_URL` if the addresses change.
 
 ## Sending an order
 

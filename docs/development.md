@@ -94,6 +94,9 @@ has already run on the live database.
 **Change a staff page.** Keep the bars at the top and bottom 56 px high (`h-14`). Tabs over a line use the `tab-box` style with a
 `Glide` in the same group. Never give two neighbours in JSX the same `key`, or React leaves the old one on the page.
 
+**Add a shortcut.** Put the key in `OrdersPage.tsx` and show it in a tip with `Shortcut`, which writes ⌘ on a Mac and
+Ctrl elsewhere. Keep it off the button itself.
+
 **Change how a bill looks.** Change `BillPaper.tsx` and `pdf.py` together, and look at a bill with GST, one without, and a credit
 note. Don't change what `billing.py` saves without checking that older bills still open.
 
