@@ -191,3 +191,69 @@ def test_a_message_that_cannot_be_read_still_gets_an_answer(shop, meta, monkeypa
 def test_connection_check_names_the_number(shop, meta):
     state = shop.get("/api/staff/whatsapp", headers=STAFF).json()
     assert state["missing"] == [] and state["number"] == "+91 1" and state["problem"] is None
+
+
+class TestNumber:
+    """A stand-in for 360dialog, which sends no signature and allows 25 replies."""
+    __test__ = False
+
+    def __init__(self):
+        self.sent, self.status = [], 201
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers["d360-api-key"] == "key"
+        assert request.url.host == "waba-sandbox.360dialog.io"
+        if request.method == "GET":
+            return httpx.Response(200, json={"url": "x"})
+        self.sent.append(json.loads(request.content))
+        return httpx.Response(self.status, json={"messages": [{"id": str(uuid.uuid4())}]})
+
+
+@pytest.fixture
+def sandbox(database_url, monkeypatch):
+    monkeypatch.setattr("app.service.time.sleep", lambda _: None)
+    settings = settings_for(database_url, whatsapp_sandbox_key="key", proxy_secret="p")
+    with TestClient(create_app(settings, extract=rule_extract),
+                    headers={"x-proxy-secret": "p"}) as c:
+        fake, desk = TestNumber(), c.app.state.desk
+        desk.whatsapp = WhatsApp(settings, httpx.MockTransport(fake))
+        with desk.pool.connection() as conn:
+            conn.execute("UPDATE parts SET stock_qty = 50")
+
+        def send(text, word=None):
+            return c.post(f"/api/whatsapp/sandbox/{word or desk.whatsapp.sandbox_word()}", json={
+                "entry": [{"changes": [{"field": "messages", "value": {
+                    "contacts": [{"profile": {"name": "Me"}, "wa_id": "910000000001"}],
+                    "messages": [{"from": "910000000001", "id": str(uuid.uuid4()),
+                                  "type": "text", "text": {"body": text}}]}}]}]})
+        yield c, fake, send
+
+
+def test_the_test_number_takes_an_order_with_a_question(sandbox):
+    client, fake, send = sandbox
+    assert send("Jupiter side mirror 2").status_code == 200
+    [asked] = fake.sent
+    assert asked["type"] == "text" and "\n1. " in asked["text"]["body"]
+    send("1")
+    assert len(fake.sent) == 2 and "not confirmed" in fake.sent[1]["text"]["body"]
+    state = client.get("/api/staff/whatsapp", headers=STAFF).json()
+    assert state["sandbox"] and state["problem"] is None and state["number"]
+
+
+def test_the_test_number_needs_its_secret_address(sandbox, shop):
+    _, fake, send = sandbox
+    assert send("activa horn 1", "guess").status_code == 404 and fake.sent == []
+    # With Meta's own keys in place the test address is closed.
+    word = shop.app.state.desk.whatsapp.sandbox_word()
+    assert shop.post(f"/api/whatsapp/sandbox/{word}", json={}).status_code == 404
+
+
+def test_using_up_the_test_replies_is_not_retried(sandbox):
+    client, fake, send = sandbox
+    fake.status = 429
+    send("activa horn 1")
+    assert len(fake.sent) == 1
+    with client.app.state.desk.pool.connection() as conn:
+        last = conn.execute("SELECT status, error FROM messages WHERE channel = 'whatsapp' "
+                            "ORDER BY seq DESC LIMIT 1").fetchone()
+    assert last["status"] == "failed" and "used up" in last["error"]

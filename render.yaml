@@ -17,3 +17,4 @@ services:
       - { key: WHATSAPP_TOKEN, sync: false }
       - { key: WHATSAPP_APP_SECRET, sync: false }
       - { key: WHATSAPP_VERIFY_TOKEN, sync: false }
+      - { key: WHATSAPP_SANDBOX_KEY, sync: false }

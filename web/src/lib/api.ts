@@ -300,6 +300,9 @@ const shop = <T>(path: string, method = "GET", body?: unknown) =>
 
 export type WhatsAppState = {
   missing: string[];
+  /** Connected through the free test number, not a real one. */
+  sandbox: boolean;
+  replies: number;
   number: string | null;
   name: string | null;
   problem: string | null;

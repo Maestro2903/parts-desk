@@ -198,7 +198,7 @@ class Desk:
 
     def deliver(self) -> bool:
         """Send waiting WhatsApp replies in order. False if some should be tried again."""
-        if self.whatsapp.missing:
+        if not self.whatsapp.ready:
             return True
         held: list = []  # customers whose earlier reply is stuck, so later ones must wait
         with self.sending:

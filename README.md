@@ -81,6 +81,8 @@ stops a second order.
 - A question with choices is sent as a list to tap. Taps carry the full part name.
 - Replies wait in the `messages` table until WhatsApp accepts them, and are tried three times.
 - If a reply can't be delivered, staff see the reason on the order. The usual one is WhatsApp's 24-hour limit.
+- Until Meta's keys are set, `WHATSAPP_SANDBOX_KEY` connects 360dialog's free test number. It works for one phone and 25
+  replies. Its events aren't signed, so they arrive at an address holding a secret made from `PROXY_SECRET`.
 - Voice notes and photos get an answer asking the customer to type.
 
 ## Run it

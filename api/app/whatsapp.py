@@ -51,13 +51,17 @@ def _reason(error: dict) -> str:
     return f"WhatsApp error {error.get('code', '')}: {error.get('message') or error.get('title')}"
 
 
-def read(payload: dict, phone_number_id: str) -> tuple[list[Incoming], list[Undelivered]]:
-    """Pull out the messages for our number, and any replies that never arrived."""
+def read(payload: dict, phone_number_id: str | None) -> tuple[list[Incoming], list[Undelivered]]:
+    """Pull out the messages for our number, and any replies that never arrived.
+
+    The test number doesn't say which number it is, so None accepts them all.
+    """
     messages, undelivered = [], []
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
-            if value.get("metadata", {}).get("phone_number_id") != phone_number_id:
+            number = value.get("metadata", {}).get("phone_number_id")
+            if phone_number_id is not None and number != phone_number_id:
                 continue
             names = {}
             for contact in value.get("contacts", []):
@@ -109,16 +113,26 @@ def compose(message: dict, language: str) -> dict:
 class WhatsApp:
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
         self.settings = settings
-        self.http = httpx.Client(
-            base_url=f"https://graph.facebook.com/{settings.whatsapp_api_version}/",
-            headers={"Authorization": f"Bearer {settings.whatsapp_token}"},
-            timeout=10, transport=transport)
+        self.missing = [name.upper() for name in ("whatsapp_token", "whatsapp_phone_number_id",
+                                                  "whatsapp_app_secret", "whatsapp_verify_token")
+                        if not getattr(settings, name)]
+        self.sandbox = bool(self.missing and settings.whatsapp_sandbox_key
+                            and settings.proxy_secret)
+        self.ready = self.sandbox or not self.missing
+        if self.sandbox:
+            base = "https://waba-sandbox.360dialog.io/v1/"
+            headers = {"D360-API-KEY": settings.whatsapp_sandbox_key}
+            self.outbox = "messages"
+        else:
+            base = f"https://graph.facebook.com/{settings.whatsapp_api_version}/"
+            headers = {"Authorization": f"Bearer {settings.whatsapp_token}"}
+            self.outbox = f"{settings.whatsapp_phone_number_id}/messages"
+        self.http = httpx.Client(base_url=base, headers=headers, timeout=10, transport=transport)
 
-    @property
-    def missing(self) -> list[str]:
-        return [name.upper() for name in ("whatsapp_token", "whatsapp_phone_number_id",
-                                          "whatsapp_app_secret", "whatsapp_verify_token")
-                if not getattr(self.settings, name)]
+    def sandbox_word(self) -> str:
+        """The test number doesn't sign what it sends, so its address holds a secret instead."""
+        return hmac.new(self.settings.proxy_secret.encode(), b"whatsapp-sandbox",
+                        hashlib.sha256).hexdigest()
 
     def _call(self, method: str, path: str, **sent) -> dict:
         try:
@@ -129,6 +143,13 @@ class WhatsApp:
             data = answer.json()
         except ValueError:
             data = {}
+        if self.sandbox and answer.is_error:
+            raise SendFailed({
+                401: "The test number's key isn't right.",
+                403: "The test number can only write to the phone that sent START.",
+                429: "The test number's 25 replies are used up.",
+            }.get(answer.status_code, f"The test number answered {answer.status_code}."),
+                answer.status_code < 500)
         if answer.is_error or "error" in data:
             # Too many messages, or trouble on Meta's side, is worth another try.
             again = answer.status_code == 429 or answer.status_code >= 500
@@ -137,9 +158,10 @@ class WhatsApp:
 
     def send(self, to: str, message: dict, language: str) -> str:
         address = {"to": to} if to.isdigit() else {"recipient": to}
-        data = self._call("POST", f"{self.settings.whatsapp_phone_number_id}/messages", json={
-            "messaging_product": "whatsapp", "recipient_type": "individual", **address,
-            **compose(message, language)})
+        # The test number isn't documented to take lists. The text has the same choices, numbered.
+        content = compose({**message, "options": []} if self.sandbox else message, language)
+        data = self._call("POST", self.outbox, json={
+            "messaging_product": "whatsapp", "recipient_type": "individual", **address, **content})
         try:
             return data["messages"][0]["id"]
         except (KeyError, IndexError) as error:
@@ -147,14 +169,19 @@ class WhatsApp:
 
     def seen(self, message_id: str) -> None:
         """Show blue ticks and "typing". Nothing depends on it, so a failure is only logged."""
+        if self.sandbox:
+            return  # It would use up one of the 25 replies.
         try:
-            self._call("POST", f"{self.settings.whatsapp_phone_number_id}/messages", json={
+            self._call("POST", self.outbox, json={
                 "messaging_product": "whatsapp", "status": "read", "message_id": message_id,
                 "typing_indicator": {"type": "text"}})
         except SendFailed as error:
             log.warning("could not mark a message as read: %s", error)
 
     def number(self) -> dict:
+        if self.sandbox:
+            self._call("GET", "configs/webhook")  # Checks the key without using up a reply.
+            return {"number": "+55 11 4673 3492", "name": "360dialog"}
         data = self._call("GET", self.settings.whatsapp_phone_number_id,
                           params={"fields": "display_phone_number,verified_name"})
         return {"number": data.get("display_phone_number"), "name": data.get("verified_name")}

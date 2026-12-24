@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     whatsapp_app_secret: str = ""
     whatsapp_verify_token: str = ""
     whatsapp_api_version: str = "v27.0"
+    # 360dialog's free test number: one phone, 25 replies. Used only while Meta's four are not set.
+    whatsapp_sandbox_key: str = ""
 
     # Fill the demo with made-up past orders. Turn this off for a real shop.
     sample_history: bool = True

@@ -54,7 +54,9 @@ export function WhatsAppPage() {
             <Summary state={state} />
           )}
 
-          <h3 className="mt-10 text-base font-semibold">How to connect it</h3>
+          <h3 className="mt-10 text-base font-semibold">
+            {state?.sandbox ? "How to connect a real number" : "How to connect it"}
+          </h3>
           <ol className="mt-2 divide-y border-y">
             <Step number={1} title="Make a Meta app">
               <p>
@@ -149,22 +151,30 @@ export function WhatsAppPage() {
 }
 
 function Summary({ state }: { state: WhatsAppState }) {
-  const connected = state.missing.length === 0 && !state.problem;
+  const connected = (state.sandbox || state.missing.length === 0) && !state.problem;
   return (
     <section aria-label="Connection" className="space-y-1.5">
       <h2 className="text-2xl font-semibold tracking-tight">
         {connected
-          ? "WhatsApp is connected"
+          ? state.sandbox
+            ? "The WhatsApp test number is connected"
+            : "WhatsApp is connected"
           : state.problem
             ? "WhatsApp isn't working"
             : "WhatsApp isn't connected yet"}
       </h2>
       <p className="text-[0.9375rem] text-muted-foreground">
         {connected
-          ? `Customers can order on ${state.number}${state.name ? ` (${state.name})` : ""}. ${
+          ? `${
+              state.sandbox
+                ? `From the phone that sent START, send an order to ${state.number}. ${Math.min(state.replies, 25)} of 25 test replies used.`
+                : `Customers can order on ${state.number}${state.name ? ` (${state.name})` : ""}.`
+            } ${
               state.last_message
                 ? `Last message: ${when(state.last_message)}.`
-                : "No messages yet. If you've sent one, check step 4."
+                : state.sandbox
+                  ? "No messages yet."
+                  : "No messages yet. If you've sent one, check step 4."
             }`
           : (state.problem ??
             `${state.missing.length} of 4 settings are missing. Customers can still order in the web chat.`)}

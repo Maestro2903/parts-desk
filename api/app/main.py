@@ -332,15 +332,24 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         if not whatsapp.signed_by_meta(body, x_hub_signature_256, settings.whatsapp_app_secret):
             raise HTTPException(401, "Not signed by Meta.")
 
+        return await take_in(body, settings.whatsapp_phone_number_id, d, later)
+
+    @app.post("/api/whatsapp/sandbox/{word}")
+    async def sandbox_event(word: str, request: Request, d: DeskDep, later: BackgroundTasks):
+        if not d.whatsapp.sandbox or not hmac.compare_digest(word.encode(),
+                                                             d.whatsapp.sandbox_word().encode()):
+            raise HTTPException(404, "Not found")
+        return await take_in(await request.body(), None, d, later)
+
+    async def take_in(body: bytes, number: str | None, d: Desk, later: BackgroundTasks) -> dict:
         def store() -> tuple[list[UUID], str]:
-            messages, undelivered = whatsapp.read(json.loads(body),
-                                                  settings.whatsapp_phone_number_id)
+            messages, undelivered = whatsapp.read(json.loads(body), number)
             for lost in undelivered:
                 d.not_delivered(lost.provider_id, lost.reason)
             saved = [d.save(d.customer("whatsapp", m.sender, m.name), m.id, m.text, m.kind)
                      for m in messages]
             return saved, messages[-1].id if messages else ""
-        # Any error here makes Meta send the same event again, and saving twice is harmless.
+        # Any error here makes WhatsApp send the event again, and saving twice is harmless.
         saved, newest = await run_in_threadpool(store)
         if saved:
             later.add_task(d.whatsapp.seen, newest)
@@ -349,8 +358,9 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     @app.get("/api/staff/whatsapp")
     def whatsapp_state(d: DeskDep, user: Staff):
-        state = {"missing": d.whatsapp.missing, "number": None, "name": None, "problem": None}
-        if not state["missing"]:
+        state = {"missing": d.whatsapp.missing, "sandbox": d.whatsapp.sandbox,
+                 "number": None, "name": None, "problem": None}
+        if d.whatsapp.ready:
             try:
                 state |= d.whatsapp.number()
             except whatsapp.SendFailed as error:
@@ -358,6 +368,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         with d.pool.connection() as conn:
             state |= conn.execute("""
                 SELECT max(created_at) FILTER (WHERE direction = 'in') AS last_message,
+                       count(*) FILTER (WHERE direction = 'out' AND status <> 'queued') AS replies,
                        count(*) FILTER (WHERE direction = 'out' AND status = 'failed'
                                         AND created_at > now() - interval '7 days') AS failed
                 FROM messages WHERE channel = 'whatsapp'""").fetchone()
