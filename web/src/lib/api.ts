@@ -34,6 +34,7 @@ export type Slip = {
   pay_state: PayState | null;
   bill_no: string | null;
   handed_over: boolean;
+  ready: boolean;
 };
 
 export type PayState = "unpaid" | "paid" | "refund_due" | "refunding" | "refunded";
@@ -108,6 +109,7 @@ export type PayPage = {
   upi_id: string | null;
   upi_qr: string | null;
   says_paid: boolean;
+  ready: boolean;
   paid: { method: PayMethod; at: string } | null;
   bill: BillData | null;
   credit: BillData | null;
@@ -195,6 +197,10 @@ export type QueueOrder = {
   /** The customer answered staff, and nobody has opened the order since. */
   reply_waiting: boolean;
   news: News | null;
+  payable: boolean;
+  ready: boolean;
+  handed_over: boolean;
+  unpaid: boolean;
   total_paise: number;
   created_at: string;
   items: string[] | null;
@@ -204,6 +210,7 @@ export type Queue = {
   orders: QueueOrder[];
   total: number;
   counts: Partial<Record<OrderStatus, number>>;
+  left: { to_give: number; unpaid: number };
   /** Orders in any tab whose customer answered staff, until someone opens them. */
   replied: { id: string; customer_name: string; news: News }[];
 };
@@ -249,6 +256,7 @@ export type ShopOrder = {
   payments: Payment[];
   bill_no: string | null;
   credit_no: string | null;
+  ready_at: string | null;
   handed_over_at: string | null;
   news: News | null;
   bill_to: BillTo;
@@ -269,6 +277,7 @@ export type OrderEvent = {
     | "kept"
     | "paid"
     | "says_paid"
+    | "ready"
     | "handed_over"
     | "refund_sent"
     | "refunded";
@@ -363,6 +372,7 @@ export type Customer = {
   language: "en" | "ta" | "hi";
   orders: number;
   spent_paise: number;
+  owes_paise: number;
   last_order: string;
 };
 export type CustomerOrder = {
@@ -512,9 +522,17 @@ export const loadAlerts = () => shop<Alerts>("alerts");
 export const startPhoneAlerts = () => shop<{ topic: string }>("alerts/phone", "POST");
 export const testAlert = () => shop<{ ok: true }>("alerts/test", "POST");
 export const loadWhatsApp = () => shop<WhatsAppState>("whatsapp");
-export const loadQueue = (status: OrderStatus, search = "", page = 1, size = 20) =>
+/** Which confirmed orders to list. */
+export type Only = "all" | "to_give" | "unpaid";
+export const loadQueue = (
+  status: OrderStatus,
+  search = "",
+  page = 1,
+  size = 20,
+  only: Only = "all",
+) =>
   shop<Queue>(
-    `orders?${new URLSearchParams({ status, search, page: String(page), size: String(size) })}`,
+    `orders?${new URLSearchParams({ status, only, search, page: String(page), size: String(size) })}`,
   );
 export const loadSummary = (days: Range) => shop<Summary>(`summary?days=${days}`);
 export const loadPart = (id: string) => shop<PartDetail>(`parts/${id}`);
@@ -579,6 +597,7 @@ const orderStep = (step: string) => (order: ShopOrder) =>
 export const markPaid = (order: ShopOrder, method: PayMethod, note: string) =>
   shop<ShopOrder>(`orders/${order.id}/paid`, "POST", { method, note });
 export const sendPayLink = orderStep("remind");
+export const readyToCollect = orderStep("ready");
 export const handOver = orderStep("hand-over");
 export const makeBill = orderStep("bill");
 export const keepOrder = orderStep("keep");
@@ -586,6 +605,7 @@ export const giveBack = (order: ShopOrder, paymentId: string) =>
   shop<ShopOrder>(`orders/${order.id}/refund`, "POST", { payment_id: paymentId });
 export const saveBillTo = (order: ShopOrder, to: BillTo) =>
   shop<ShopOrder>(`orders/${order.id}/bill-to`, "PUT", to);
+export const billListFile = (month: string) => `/api/staff/bills/${month}.csv`;
 export const billFile = (order: ShopOrder, kind: "bill" | "credit") =>
   `/api/staff/orders/${order.id}/${kind}.pdf`;
 export const writeToCustomer = (orderId: string, id: string, text: string) =>

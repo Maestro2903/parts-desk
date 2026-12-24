@@ -91,7 +91,9 @@ export function Bill({ slip, children }: { slip: Slip; children?: React.ReactNod
         </div>
         <div className="mt-2.5 flex min-h-9 items-center justify-between gap-3">
           <p role="status" className={cn("text-[0.8125rem]", !done && "text-muted-foreground")}>
-            {(slip.pay_state && PAID[slip.pay_state]) ?? NOTE[slip.status]}
+            {slip.ready && !slip.handed_over && slip.status === "confirmed"
+              ? `Ready to collect. ${slip.pay_state === "paid" ? "Paid." : "Not paid yet."}`
+              : ((slip.pay_state && PAID[slip.pay_state]) ?? NOTE[slip.status])}
           </p>
           {(done || slip.status === "rejected") && (
             <p

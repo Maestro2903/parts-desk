@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import segno
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from psycopg.types.json import Jsonb
@@ -221,6 +221,7 @@ def public_slip(order: dict) -> dict:
         "token": order["token"] if order["payable"] else None,
         "pay_state": order["pay_state"], "bill_no": order["bill_no"],
         "handed_over": order["handed_over_at"] is not None,
+        "ready": order["ready_at"] is not None,
         "lines": [{
             "id": x["id"], "qty": x["qty"], "name": x["part_name"] or x["raw_text"],
             "short": bool(x["part_id"] and x["qty"] and not x["stock_ok"]),
@@ -591,6 +592,15 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         with d.pool.connection() as conn:
             return setup(d, billing.save_logo(conn, None))
 
+    @app.get("/api/staff/bills/{month}.csv")
+    def bill_list(month: Annotated[str, Path(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")], d: DeskDep,
+                  user: Staff):
+        with d.pool.connection() as conn:
+            text = billing.register(conn, month)
+        name = f'attachment; filename="bills-{month}.csv"'
+        return Response(text, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": name})
+
     @app.get("/api/staff/payments")
     def ledger(d: DeskDep, user: Staff,
                show: Literal["unpaid", "paid", "returns"] = "unpaid",
@@ -758,6 +768,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     def list_orders(d: DeskDep, user: Staff,
                     status: Literal["awaiting_approval", "collecting", "confirmed", "rejected"]
                     = "awaiting_approval",
+                    only: Literal["all", "to_give", "unpaid"] = "all",
                     search: Annotated[str, Query(max_length=60)] = "",
                     page: Annotated[int, Query(ge=1, le=10000)] = 1,
                     size: Annotated[int, Query(ge=1, le=100)] = 20):
@@ -765,19 +776,26 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         shown = ["rejected", "cancelled"] if status == "rejected" else [status]
         scope = {"s": shown, "q": shop.like(search),
                  "n": size, "skip": (page - 1) * size}
+        to_give = "(o.status = 'confirmed' AND o.payable AND o.handed_over_at IS NULL)"
+        kept = {"all": "true", "to_give": to_give, "unpaid": orders.UNPAID}[only]
         with d.pool.connection() as conn:
+            left = conn.execute(f"""
+                SELECT count(*) FILTER (WHERE {to_give}) AS to_give,
+                       count(*) FILTER (WHERE {orders.UNPAID}) AS unpaid
+                FROM orders o WHERE o.payable""").fetchone()  # noqa: S608
             counts = conn.execute("""
                 SELECT CASE status WHEN 'cancelled' THEN 'rejected' ELSE status END AS status,
                        count(*) AS n FROM orders GROUP BY 1""").fetchall()
             rows = conn.execute(f"""
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
-                       o.reply_waiting, o.news,
+                       o.reply_waiting, o.news, o.payable, o.ready_at IS NOT NULL AS ready,
+                       o.handed_over_at IS NOT NULL AS handed_over, {orders.UNPAID} AS unpaid,
                        o.total_paise, o.created_at, o.approved_at, count(*) OVER () AS found,
                        (SELECT array_agg(coalesce(p.name, l.raw_text) ORDER BY l.position)
                         FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                         WHERE l.order_id = o.id) AS items
                 FROM orders o JOIN customers c ON c.id = o.customer_id
-                WHERE o.status = ANY(%(s)s)
+                WHERE o.status = ANY(%(s)s) AND {kept}
                   AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s
                       OR {orders.PHONE} LIKE %(q)s OR EXISTS (
                       SELECT 1 FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
@@ -791,7 +809,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 ORDER BY o.updated_at DESC LIMIT 20""").fetchall()
         total = rows[0]["found"] if rows else 0
         return {"orders": rows, "total": total, "counts": {r["status"]: r["n"] for r in counts},
-                "replied": replied}
+                "left": left, "replied": replied}
 
     @app.get("/api/staff/orders/{order_id}")
     def one_order(order_id: OrderId, d: DeskDep):
@@ -860,6 +878,11 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     @app.post("/api/staff/orders/{order_id}/remind")
     def remind(order_id: OrderId, d: DeskDep, later: BackgroundTasks):
         d.till.remind(order_id)
+        return fresh(d, order_id, later)
+
+    @app.post("/api/staff/orders/{order_id}/ready")
+    def ready_to_collect(order_id: OrderId, d: DeskDep, user: Staff, later: BackgroundTasks):
+        d.till.ready(order_id, user.id)
         return fresh(d, order_id, later)
 
     @app.post("/api/staff/orders/{order_id}/hand-over")

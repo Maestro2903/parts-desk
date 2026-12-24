@@ -8,7 +8,7 @@ import { useApp } from "@/components/AppShell";
 import { SearchBox } from "@/components/Catalogue";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
-import { NEWS } from "@/components/shop/Money";
+import { NEWS, PayStatus } from "@/components/shop/Money";
 import { blockerFor, OrderSheet } from "@/components/shop/OrderSheet";
 import { SidePanel } from "@/components/shop/SidePanel";
 import { Status, StatusTab } from "@/components/shop/Status";
@@ -27,6 +27,7 @@ import {
   takeOver,
   when,
   type LineEdit,
+  type Only,
   type OrderEvent,
   type OrderStatus,
   type Queue,
@@ -72,6 +73,9 @@ function OrdersDesk() {
   // On phones the queue, the order and the chat are separate screens.
   const [pane, setPane] = useState<"queue" | "order" | "side">("queue");
   const wanted = useRef<string | null>(null);
+  // Which confirmed orders are listed. The ref is for refreshes that are already waiting.
+  const [shown, setShown] = useState<Only>("all");
+  const only = useRef<Only>("all");
   const working = useRef(false);
   const asked = useRef(0);
   const newest = useRef<string | null>(null);
@@ -103,11 +107,12 @@ function OrdersDesk() {
     async (status: OrderStatus, text: string, at: number) => {
       const turn = ++asked.current;
       try {
-        let found = await loadQueue(status, text, at, SIZE);
+        const kept = status === "confirmed" ? only.current : "all";
+        let found = await loadQueue(status, text, at, SIZE, kept);
         // Approving the last order on the last page leaves that page empty.
         if (!found.orders.length && at > 1) {
           at -= 1;
-          found = await loadQueue(status, text, at, SIZE);
+          found = await loadQueue(status, text, at, SIZE, kept);
         }
         if (turn !== asked.current) return null;
         setPage(at);
@@ -200,7 +205,9 @@ function OrdersDesk() {
     };
   }, [tab, search, page, refresh]);
 
-  const switchTab = async (id: OrderStatus) => {
+  const switchTab = async (id: OrderStatus, keep: Only = "all") => {
+    only.current = keep;
+    setShown(keep);
     setTab(id);
     setQueue((now) => now && { ...now, orders: [] });
     const found = await refresh(id, search, 1);
@@ -335,6 +342,32 @@ function OrdersDesk() {
             />
           ))}
         </div>
+        {tab === "confirmed" && queue && (
+          <div role="group" aria-label="Show confirmed orders" className="flex gap-1.5 px-3 pt-2.5">
+            {(
+              [
+                ["all", "All", null],
+                ["to_give", "To hand over", queue.left.to_give],
+                ["unpaid", "Not paid", queue.left.unpaid],
+              ] as const
+            ).map(([id, label, count]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={shown === id}
+                onClick={() => void switchTab("confirmed", id)}
+                className={cn(
+                  "h-8 rounded-full px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  shown === id &&
+                    "bg-primary text-primary-foreground shadow-none hover:text-primary-foreground",
+                )}
+              >
+                {label}
+                {count !== null && <span className="ml-1.5 tabular-nums">{count}</span>}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
           {queueError ? (
             <div className="space-y-3 p-4" role="alert">
@@ -354,7 +387,11 @@ function OrdersDesk() {
               <p className="font-medium">
                 {search
                   ? `Nothing matches "${search}".`
-                  : TABS.find((item) => item.id === tab)?.empty}
+                  : tab === "confirmed" && shown !== "all"
+                    ? shown === "unpaid"
+                      ? "Everyone has paid."
+                      : "Nothing is waiting to be handed over."
+                    : TABS.find((item) => item.id === tab)?.empty}
               </p>
               {search && (
                 <Button variant="outline" onClick={() => setSearch("")}>
@@ -398,6 +435,17 @@ function OrdersDesk() {
                       <span className="pt-0.5 text-[0.8125rem] font-semibold text-brand">
                         {NEWS[order.news ?? "replied"].label}
                       </span>
+                    ) : tab === "confirmed" ? (
+                      order.payable && (
+                        <span className="col-span-2 flex flex-wrap gap-x-3 pt-0.5 text-[0.8125rem] text-muted-foreground">
+                          <PayStatus state={order.unpaid ? "unpaid" : "paid"} plain />
+                          {order.handed_over
+                            ? "Handed over"
+                            : order.ready
+                              ? "Ready to collect"
+                              : "To pack"}
+                        </span>
+                      )
                     ) : (
                       // Declined and cancelled orders share a tab, so those say which they are.
                       (order.status === "awaiting_approval"

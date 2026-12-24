@@ -61,6 +61,7 @@ class Till:
             "online": unpaid and self.razorpay.ready, "test": self.razorpay.test,
             "upi": upi, "upi_id": shop["upi_id"] if upi else None,
             "says_paid": order["news"] == "says_paid",
+            "ready": bool(order["ready_at"]) and not order["handed_over_at"],
             "paid": paid and {"method": paid["method"], "at": paid["paid_at"]},
             "bill": bill and bill["data"], "credit": credit and credit["data"]}
 
@@ -255,6 +256,22 @@ class Till:
             self.tell(conn, order, f"pay:{order_id}:{int(time.time() // 60)}",
                       say("pay", order["language"], total=rupees(order["total_paise"]),
                           link=self.link(order)))
+
+    def ready(self, order_id, staff_id) -> None:
+        """The parts are packed, so ask the customer to come."""
+        with self.pool.connection() as conn:
+            order = orders.lock(conn, order_id)
+            if order["status"] != "confirmed" or not order["payable"] or order["handed_over_at"]:
+                raise OrderError("Only an approved order still in the shop can be ready.", "stale")
+            if order["ready_at"]:
+                return
+            conn.execute("UPDATE orders SET ready_at = now(), updated_at = now(), "
+                         "version = version + 1 WHERE id = %s", (order_id,))
+            orders.log_event(conn, order_id, f"staff:{staff_id}", "ready")
+            now = orders.get_order(conn, order_id)
+            address = billing.profile(conn)["address"]
+            self.tell(conn, now, f"ready:{order_id}", "\n".join(filter(None, [
+                say("ready", now["language"], no=now["order_no"]), address])))
 
     def hand_over(self, order_id, staff_id) -> None:
         """The parts leave the shop, so the bill must exist by now, paid or not."""

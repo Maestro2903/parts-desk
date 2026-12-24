@@ -4,6 +4,7 @@ Rules followed: CGST Rules 46 (tax invoice), 49 (bill of supply) and 53(1A) (cre
 Prices in the shop include GST, so tax is worked out from the price and never added to it.
 """
 
+import csv
 import hashlib
 import io
 import re
@@ -214,6 +215,41 @@ def _save(conn: Connection, order_id, kind: str, prefix: str, data: dict) -> dic
 def find(conn: Connection, order_id, kind: str = "bill") -> dict | None:
     return conn.execute("SELECT id::text, number, kind, total_paise, data, created_at FROM bills "
                         "WHERE order_id = %s AND kind = %s", (order_id, kind)).fetchone()
+
+
+def register(conn: Connection, month: str) -> str:
+    """Every bill of one month as a spreadsheet, a line for each GST rate on it.
+
+    Credit notes are minus amounts, so each column adds up to what the shop kept."""
+    start = datetime.strptime(month, "%Y-%m").replace(tzinfo=IST)
+    end = (start + timedelta(days=32)).replace(day=1)
+    out = io.StringIO()
+    write = csv.writer(out)
+    write.writerow(["Date", "Number", "Type", "Against", "Order", "Customer", "Customer GSTIN",
+                    "Place of supply", "HSN", "GST %", "Before tax", "CGST", "SGST", "IGST",
+                    "Total"])
+    for bill in conn.execute("SELECT kind, number, data FROM bills WHERE created_at >= %s "
+                             "AND created_at < %s ORDER BY created_at, number", (start, end)):
+        data, sign = bill["data"], -1 if bill["kind"] == "credit" else 1
+        groups: dict = {}
+        for line in data["lines"]:
+            groups.setdefault((line["hsn"], line.get("rate")), []).append(line)
+        for (hsn, rate), lines in groups.items():
+            def add(key, lines=lines, sign=sign):
+                return f"{Decimal(sign * sum(x.get(key, 0) for x in lines)) / 100:.2f}"
+            taxed = rate is not None
+            write.writerow([
+                data["date"][:10], bill["number"], data["title"],
+                data.get("against", {}).get("number", ""), data["order_no"],
+                _plain(data["to"]["name"]), data["to"]["gstin"], data["to"]["state"], hsn,
+                f"{rate:g}" if taxed else "", add("taxable" if taxed else "total_paise"),
+                *(add(k) for k in ("cgst", "sgst", "igst")), add("total_paise")])
+    return "\ufeff" + out.getvalue()  # the mark lets Excel read Tamil and Hindi
+
+
+def _plain(text: str) -> str:
+    """A spreadsheet runs a cell starting with = or + as a formula."""
+    return f"'{text}" if text[:1] in tuple("=+-@\t") else text
 
 
 def sample(shop: dict) -> dict:

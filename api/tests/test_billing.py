@@ -472,7 +472,7 @@ def test_the_payments_list(client, chat, order_of, bank):
 def test_bills_are_private(client, chat, order):
     assert client.get("/api/bill/" + "0" * 32).status_code == 404
     chat.send("activa horn 1")
-    for action in ("paid", "remind", "hand-over", "bill", "refund", "keep"):
+    for action in ("paid", "remind", "ready", "hand-over", "bill", "refund", "keep"):
         assert client.post(f"/api/staff/orders/{order['id']}/{action}",
                            json={}).status_code == 401
     assert client.get(f"/api/staff/orders/{order['id']}/bill.pdf").status_code == 401
@@ -500,3 +500,59 @@ def test_a_logo_is_redrawn_and_kept_for_old_bills(client, bank):
 def test_money_never_looks_paid_without_a_payment(client, chat, order, desk):
     with desk.pool.connection() as conn:
         assert orders.get_order(conn, order["id"])["payments"] == []
+
+
+# Packing, and the accountant's list
+
+def queue(client, only):
+    return client.get("/api/staff/orders", headers=STAFF, params={
+        "status": "confirmed", "only": only, "size": 100}).json()
+
+
+def test_an_order_moves_from_packing_to_the_customer(client, chat, order, order_of):
+    def there(only):
+        return [x for x in queue(client, only)["orders"] if x["id"] == order["id"]]
+    [row] = there("to_give")
+    assert row["unpaid"] and not row["ready"] and there("unpaid")
+    for _ in range(2):
+        act(client, order, "ready")
+    said = [m["body"] for m in chat.messages() if "ready to collect" in m["body"]]
+    assert len(said) == 1 and "1 Test Road" in said[0]
+    assert there("to_give")[0]["ready"] and page(client, order)["ready"]
+    act(client, order, "hand-over")
+    assert not there("to_give") and there("unpaid") and not page(client, order)["ready"]
+    act(client, order, "ready", status=409)
+    before = queue(client, "all")["left"]["unpaid"]
+    act(client, order, "paid", {"method": "cash"})
+    assert not there("unpaid") and queue(client, "all")["left"]["unpaid"] == before - 1
+
+
+def test_customers_show_what_they_owe(client, chat, order):
+    def owes():
+        found = client.get("/api/staff/customers", headers=STAFF, params={"size": 100}).json()
+        return next(c for c in found["customers"] if c["id"] == order["customer_id"])["owes_paise"]
+    assert owes() == order["total_paise"]
+    act(client, order, "paid", {"method": "cash"})
+    assert owes() == 0
+
+
+def test_the_accountants_list(client, chat, order_of, bank):
+    import csv
+    import io
+    client.put("/api/staff/billing", headers=STAFF,
+               json={**SHOP, "tax_mode": "regular", "gstin": GSTIN})
+    order = approved(client, chat, order_of)
+    client.put(f"/api/staff/orders/{order['id']}/bill-to", headers=STAFF, json={"name": "=1+1"})
+    act(client, order, "paid", {"method": "cash"})
+    now = order_of(chat)[-1]
+    gone = act(client, order, "cancel", {"version": now["version"], "reason": "x"})
+    month = datetime.now(billing.IST).strftime("%Y-%m")
+    r = client.get(f"/api/staff/bills/{month}.csv", headers=STAFF)
+    rows = [x for x in csv.DictReader(io.StringIO(r.content.decode("utf-8-sig")))
+            if x["Order"] == str(order["order_no"])]
+    assert [x["Number"] for x in rows] == [gone["bill_no"], gone["credit_no"]]
+    assert rows[1]["Against"] == gone["bill_no"] and rows[0]["Customer"] == "'=1+1"
+    for column in ("Before tax", "CGST", "SGST", "Total"):
+        assert float(rows[0][column]) == -float(rows[1][column]) > 0
+    assert client.get(f"/api/staff/bills/{month}.csv").status_code == 401
+    assert client.get("/api/staff/bills/2026-13.csv", headers=STAFF).status_code == 422

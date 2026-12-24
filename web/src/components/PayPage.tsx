@@ -168,6 +168,9 @@ export function PayPage({ token }: { token: string }) {
             </>
           )}
 
+          {page.ready && page.status === "confirmed" && (
+            <p className="mt-3 font-medium text-brand">Your parts are ready to collect.</p>
+          )}
           {unpaid && !checking && (
             <div className="mt-5 space-y-4">
               {page.online && (

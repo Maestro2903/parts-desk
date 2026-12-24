@@ -118,7 +118,8 @@ def get_order(conn: Connection, order_id) -> dict | None:
                c.channel = 'web' OR EXISTS (
                    SELECT 1 FROM messages m WHERE m.customer_id = c.id AND m.direction = 'in'
                    AND m.created_at > now() - interval '24 hours') AS can_write,
-               o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.handed_over_at,
+               o.approved_at, o.created_at, o.updated_at, o.token, o.payable, o.ready_at,
+               o.handed_over_at,
                o.news, c.bill_to,
                (SELECT question FROM clarifications q WHERE q.order_id = o.id
                 AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question
@@ -129,6 +130,11 @@ def get_order(conn: Connection, order_id) -> dict | None:
     notes = [r for r in order["person_reasons"] if not r.startswith(LINE_REASONS)]
     return {**order, "notes": notes, "lines": get_lines(conn, order_id),
             **money(conn, order)}
+
+
+# Approved, and no money kept for it yet. `o` is the order.
+UNPAID = """(o.status = 'confirmed' AND o.payable AND NOT EXISTS (
+    SELECT 1 FROM payments y WHERE y.order_id = o.id AND y.status = 'paid'))"""
 
 
 def money(conn: Connection, order: dict) -> dict:

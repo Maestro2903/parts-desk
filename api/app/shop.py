@@ -4,7 +4,7 @@ import re
 
 from psycopg import Connection, sql
 
-from .orders import PHONE
+from .orders import PHONE, UNPAID
 from .text import VEHICLES, script_language
 
 CODE = {"brakes": "BRK", "cables": "CBL", "engine": "ENG", "filters": "FLT", "drive": "DRV",
@@ -324,6 +324,7 @@ def customers(conn: Connection, search: str, page: int, size: int) -> dict:
         SELECT c.id::text, c.name, {PHONE} AS phone, c.language, count(o.id) AS orders,
                coalesce(sum(o.total_paise) FILTER (WHERE o.status = 'confirmed'), 0)::bigint
                    AS spent_paise,
+               coalesce(sum(o.total_paise) FILTER (WHERE {UNPAID}), 0)::bigint AS owes_paise,
                max(o.created_at) AS last_order, count(*) OVER () AS found
         FROM customers c JOIN orders o ON o.customer_id = c.id AND o.status <> 'collecting'
         WHERE c.name ILIKE %(q)s OR {PHONE} LIKE %(q)s

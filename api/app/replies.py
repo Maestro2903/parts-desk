@@ -85,6 +85,10 @@ T = {
         "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. நன்றி.",
         "hi": "ऑर्डर #{no} के लिए {total} मिल गए। धन्यवाद।"},
     "bill": {"en": "Your bill: {link}", "ta": "உங்கள் பில்: {link}", "hi": "आपका बिल: {link}"},
+    "ready": {
+        "en": "Your parts for order #{no} are ready to collect.",
+        "ta": "ஆர்டர் #{no} பாகங்கள் தயார். வந்து வாங்கிக்கொள்ளலாம்.",
+        "hi": "ऑर्डर #{no} के पार्ट तैयार हैं। आप आकर ले सकते हैं।"},
     "handed_over": {
         "en": "Your parts for order #{no} have been handed over.",
         "ta": "ஆர்டர் #{no} பாகங்கள் கொடுக்கப்பட்டன.",

@@ -100,6 +100,7 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   kept: () => "Kept the order",
   says_paid: () => "Said they paid by UPI",
   paid: (event) => `Paid ${rupees(event.after?.total_paise ?? 0)} ${event.after?.reason ?? ""}`,
+  ready: () => "Said the parts are ready",
   handed_over: () => "Handed over the parts",
   refund_sent: (event) => `Sent back ${rupees(event.after?.total_paise ?? 0)}`,
   refunded: (event) =>

@@ -27,6 +27,7 @@ import {
   keepOrder,
   makeBill,
   markPaid,
+  readyToCollect,
   rupees,
   saveBillTo,
   sendPayLink,
@@ -190,7 +191,9 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
             {order.handed_over_at
               ? `Handed over ${day(order.handed_over_at)}`
               : confirmed
-                ? "Not handed over yet"
+                ? order.ready_at
+                  ? `Ready since ${day(order.ready_at)}`
+                  : "Not packed yet"
                 : "Never handed over"}
             {order.bill_no ? `, bill ${order.bill_no}` : ""}
           </p>
@@ -218,6 +221,22 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
                 <FileText aria-hidden="true" />
                 Credit note
               </a>
+            </Button>
+          )}
+          {confirmed && !order.ready_at && !order.handed_over_at && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                act(async (now) => {
+                  const next = await readyToCollect(now);
+                  toast("The customer has been told to come");
+                  return next;
+                })
+              }
+            >
+              Ready to collect
             </Button>
           )}
           {confirmed && !order.handed_over_at && (

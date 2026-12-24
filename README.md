@@ -165,6 +165,12 @@ Bills:
   them. GST rates and HSN codes are the shop's to check with an accountant.
 - A GST bill of ₹50,000 or more waits for the customer's name and address.
 
+After approval:
+
+- "Ready to collect" tells the customer to come, with the shop's address. "Hand over" records that they took the parts.
+- The Confirmed tab can show only orders still to hand over, or not paid. The Customers page shows what each one owes.
+- The Payments page downloads a month's bills and credit notes as a spreadsheet, with a line for each GST rate.
+
 To turn on Razorpay, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`, then add the webhook address and secret shown on
 `/shop/billing`. Set `CHAT_URL` if the chat address changes.
 

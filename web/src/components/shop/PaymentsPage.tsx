@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "cn";
+import { Download } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SearchBox } from "@/components/Catalogue";
@@ -8,8 +9,15 @@ import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { METHOD, PayStatus } from "@/components/shop/Money";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadLedger, rupees, when, type Ledger } from "@/lib/api";
+import { billListFile, loadLedger, rupees, when, type Ledger } from "@/lib/api";
 
 const SIZE = 25;
 const HEAD =
@@ -19,6 +27,53 @@ const TABS = [
   { id: "paid", label: "Paid", empty: "No payments yet." },
   { id: "returns", label: "Refunds", empty: "No money to return." },
 ] as const;
+
+/** The last 12 months, newest first, as the server names them: 2026-12. */
+const months = () => {
+  const [year, month] = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    timeZone: "Asia/Kolkata",
+  })
+    .format(new Date())
+    .split("-")
+    .map(Number);
+  return Array.from({ length: 12 }, (_, back) => {
+    const day = new Date(Date.UTC(year, month - 1 - back, 1));
+    const label = new Intl.DateTimeFormat("en-IN", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    return [day.toISOString().slice(0, 7), label.format(day)];
+  });
+};
+
+/** A month's bills and credit notes as a spreadsheet, for the accountant. */
+function BillList() {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm">
+          <Download aria-hidden="true" />
+          Bills
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-80 w-60">
+        <DropdownMenuLabel className="font-normal text-muted-foreground">
+          A spreadsheet for your accountant. Credit notes are minus amounts.
+        </DropdownMenuLabel>
+        {months().map(([id, label]) => (
+          <DropdownMenuItem key={id} asChild>
+            <a href={billListFile(id)} download>
+              {label}
+            </a>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 /** Who has paid, who hasn't, and what must go back. */
 export function PaymentsPage() {
@@ -46,7 +101,9 @@ export function PaymentsPage() {
   const totals = found?.totals;
   return (
     <div className="flex h-full flex-col">
-      <PageBar title="Payments" />
+      <PageBar title="Payments">
+        <BillList />
+      </PageBar>
       <dl className="grid shrink-0 grid-cols-2 border-b">
         {[
           [

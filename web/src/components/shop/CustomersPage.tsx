@@ -113,8 +113,11 @@ function List() {
                 <th scope="col" className={`${HEAD} text-right`}>
                   Orders
                 </th>
-                <th scope="col" className={`${HEAD} text-right`}>
+                <th scope="col" className={`${HEAD} hidden text-right sm:table-cell`}>
                   Spent
+                </th>
+                <th scope="col" className={`${HEAD} text-right`}>
+                  Owes
                 </th>
                 <th scope="col" className={`${HEAD} hidden text-right sm:table-cell`}>
                   Last order
@@ -147,7 +150,18 @@ function List() {
                     {LANGUAGE[customer.language]}
                   </td>
                   <td className="text-right">{customer.orders}</td>
-                  <td className="text-right font-medium">{rupees(customer.spent_paise)}</td>
+                  <td className="hidden text-right sm:table-cell">
+                    {rupees(customer.spent_paise)}
+                  </td>
+                  <td
+                    className={
+                      customer.owes_paise
+                        ? "text-right font-medium"
+                        : "text-right text-muted-foreground"
+                    }
+                  >
+                    {rupees(customer.owes_paise)}
+                  </td>
                   <td className="hidden text-right text-muted-foreground sm:table-cell">
                     {when(customer.last_order)}
                   </td>
@@ -181,7 +195,9 @@ function Orders({ customer }: { customer: Customer }) {
         <SheetTitle className="text-lg leading-snug">{customer.name}</SheetTitle>
         <SheetDescription>
           {customer.orders} {customer.orders === 1 ? "order" : "orders"},{" "}
-          {rupees(customer.spent_paise)} spent. Writes in {LANGUAGE[customer.language]}.
+          {rupees(customer.spent_paise)} spent
+          {customer.owes_paise > 0 && `, ${rupees(customer.owes_paise)} not paid yet`}. Writes in{" "}
+          {LANGUAGE[customer.language]}.
         </SheetDescription>
         {customer.phone && (
           <a
