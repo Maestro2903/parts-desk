@@ -125,7 +125,7 @@ export function AddressForm(props: {
           >
             <SelectValue placeholder="Choose the state" />
           </SelectTrigger>
-          <SelectContent className="max-h-72">
+          <SelectContent>
             {STATES.map(([code, name]) => (
               <SelectItem key={code} value={code}>
                 {name}

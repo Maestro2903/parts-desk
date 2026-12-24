@@ -1,12 +1,14 @@
 """A bill as an A4 PDF, drawn only from the copy the bill keeps."""
 
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
+from PIL import Image
 
-from .billing import STATES
+from .billing import STATES, total_in_words
 from .replies import rupees
 
 FONTS = Path(__file__).parent / "fonts"
@@ -22,6 +24,11 @@ def money(paise: int) -> str:
     """Always with paise, so columns line up."""
     text = rupees(paise)[1:]
     return text if "." in text else text + ".00"
+
+
+def units(qty: int, unit: str) -> str:
+    """2 pieces, 1 set. Delivery has no unit."""
+    return f"{qty} {unit}{'' if qty == 1 else 's'}" if unit else str(qty)
 
 
 class Page(FPDF):
@@ -71,57 +78,46 @@ def draw(data: dict, logo: bytes | None, status: str = "") -> bytes:
         pdf.ln(2)
 
     top = pdf.get_y()
-    inset = 0
     if logo:
-        info = pdf.image(logo, x=left, y=top, w=26, h=26, keep_aspect_ratio=True)
-        del info
-        inset = 31
-    pdf.set_xy(left + inset, top)
-    pdf.write_in(15, True)
-    pdf.multi_cell(width * 0.56 - inset, 7, shop["name"], align="L", new_x=XPos.LEFT,
-                   new_y=YPos.NEXT)
-    pdf.write_in(9, colour=SOFT)
-    about = [shop["address"], f"{shop['state']} ({shop['state_code']})" if mode != "none" else "",
-             " | ".join(x for x in (shop["phone"], shop["email"]) if x),
-             f"GSTIN {shop['gstin']}" if shop["gstin"] else ""]
-    for text in filter(None, about):
-        pdf.multi_cell(width * 0.56 - inset, 4.8, text, align="L", new_x=XPos.LEFT,
-                       new_y=YPos.NEXT)
-    below = max(pdf.get_y(), top + (27 if logo else 0))
+        across, tall = Image.open(BytesIO(logo)).size
+        wide = min(34, 18 * across / tall)
+        pdf.image(logo, x=left + width - wide, y=top, w=wide)
+    pdf.set_xy(left, top)
+    pdf.write_in(20, True)
+    pdf.cell(0, 9, data["title"], **NEXT)
+    pdf.write_in(10.5, colour=SOFT)
+    pdf.cell(0, 6, data["number"], **NEXT)
+    pdf.set_y(max(pdf.get_y(), top + 18) + 5)
 
-    pdf.set_xy(left + width * 0.58, top)
-    pdf.write_in(15, True)
-    pdf.cell(width * 0.42, 7, data["title"], align="R", new_x=XPos.LEFT, new_y=YPos.NEXT)
-    rows = [("No.", data["number"]),
-            ("Date", datetime.fromisoformat(data["date"]).strftime("%d %b %Y")),
-            ("Order", str(data["order_no"]))]
+    facts = [("Date", _day(data["date"]), 32), ("Order", str(data["order_no"]), 24)]
     if data.get("against"):
-        made = datetime.fromisoformat(data["against"]["date"]).strftime("%d %b %Y")
-        rows.append(("Against", f"{data['against']['number']}, {made}"))
+        facts.append(("For bill", f"{data['against']['number']}, {_day(data['against']['date'])}",
+                      62))
     if status:
-        rows.append(("Payment", status))
-    for label, value in rows:
-        pdf.write_in(9, colour=SOFT)
-        pdf.cell(width * 0.14, 5, label, align="R")
-        pdf.write_in(9, True)
-        pdf.cell(width * 0.28, 5, value, align="R", new_x=XPos.LEFT, new_y=YPos.NEXT)
-        pdf.set_x(left + width * 0.58)
-    pdf.set_y(max(below, pdf.get_y()) + 5)
+        facts.append(("Payment", status, 60))
+    y = pdf.get_y()
+    x = left
+    for name, value, wide in facts:
+        pdf.set_xy(x, y)
+        pdf.write_in(8.5, colour=SOFT)
+        pdf.cell(wide, 4.8, name, new_x=XPos.LEFT, new_y=YPos.NEXT)
+        pdf.write_in(9.5, True)
+        pdf.cell(wide, 5, value)
+        x += wide
+    pdf.set_y(y + 15)
 
     pdf.set_draw_color(*LINE)
     pdf.line(left, pdf.get_y(), left + width, pdf.get_y())
-    pdf.ln(4)
-    pdf.write_in(8.5, colour=SOFT)
-    pdf.cell(0, 4.5, "Billed to", **NEXT)
-    pdf.write_in(10.5, True)
-    pdf.multi_cell(0, 6, to["name"], align="L", **NEXT)
-    pdf.write_in(9, colour=SOFT)
-    for text in filter(None, [to["address"], to["phone"],
-                              f"GSTIN {to['gstin']}" if to["gstin"] else "",
-                              f"Place of supply: {to['state']} ({to['state_code']})"
-                              if mode == "regular" else ""]):
-        pdf.multi_cell(0, 4.8, text, align="L", **NEXT)
-    pdf.ln(5)
+    pdf.ln(4.5)
+    y = pdf.get_y()
+    ends = [
+        _party(pdf, left, y, width * 0.46, "From", shop["name"], [
+            shop["address"], f"{shop['state']} ({shop['state_code']})" if mode != "none" else "",
+            shop["phone"], shop["email"], f"GSTIN {shop['gstin']}" if shop["gstin"] else ""]),
+        _party(pdf, left + width * 0.5, y, width * 0.5, "Billed to", to["name"], [
+            to["address"], to["phone"], f"GSTIN {to['gstin']}" if to["gstin"] else "",
+            f"Place of supply: {to['state']} ({to['state_code']})" if mode == "regular" else ""])]
+    pdf.set_y(max(ends) + 7)
 
     _lines(pdf, data)
     _totals(pdf, data)
@@ -145,6 +141,25 @@ def draw(data: dict, logo: bytes | None, status: str = "") -> bytes:
         pdf.write_in(8.5, colour=SOFT)
         pdf.cell(width * 0.38, 5, "Authorised signatory", align="R")
     return bytes(pdf.output())
+
+
+def _day(iso: str) -> str:
+    day = datetime.fromisoformat(iso)
+    return f"{day.day} {day:%b %Y}"
+
+
+def _party(pdf: Page, x: float, y: float, wide: float, label: str, name: str,
+           lines: list[str]) -> float:
+    """One side of the sale. Returns where it ends."""
+    pdf.set_xy(x, y)
+    pdf.write_in(8.5, colour=SOFT)
+    pdf.cell(wide, 4.8, label, new_x=XPos.LEFT, new_y=YPos.NEXT)
+    pdf.write_in(10.5, True)
+    pdf.multi_cell(wide, 5.6, name, align="L", new_x=XPos.LEFT, new_y=YPos.NEXT)
+    pdf.write_in(9, colour=SOFT)
+    for text in filter(None, lines):
+        pdf.multi_cell(wide, 4.8, text, align="L", new_x=XPos.LEFT, new_y=YPos.NEXT)
+    return pdf.get_y()
 
 
 def label(shop: dict, order: dict) -> bytes:
@@ -198,27 +213,29 @@ def label(shop: dict, order: dict) -> bytes:
 
 def _lines(pdf: Sheet, data: dict) -> None:
     mode = data["tax_mode"]
-    split = "IGST" if data.get("igst") else "CGST + SGST"
     columns = [("Part", 0, "L")]
     if mode != "none":
         columns.append(("HSN", 17, "L"))
-    columns += [("Qty", 19, "R"), ("Price", 21, "R")]
+    columns += [("Qty", 18, "R"), ("Price", 20, "R")]
     if mode == "regular":
-        columns += [("Before tax", 23, "R"), ("GST", 13, "R"), (split, 25, "R")]
-    columns.append(("Amount", 25, "R"))
+        columns += [("Before tax", 21, "R"), ("GST", 11, "R"), ("Tax", 19, "R")]
+    columns.append(("Amount", 23, "R"))
     first = pdf.epw - sum(c[1] for c in columns)
     widths = [first, *(c[1] for c in columns[1:])]
 
     def heading() -> None:
-        pdf.set_fill_color(243, 245, 244)
-        pdf.write_in(8.5, True, SOFT)
+        pdf.write_in(8.5, colour=SOFT)
         for (label, _, align), wide in zip(columns, widths, strict=True):
-            pdf.cell(wide, 7.5, label, align=align, fill=True)
-        pdf.ln(9)
+            pdf.cell(wide, 5, label, align=align)
+        pdf.ln(6.5)
+        pdf.set_draw_color(*INK)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + pdf.epw, pdf.get_y())
+        pdf.set_draw_color(*LINE)
+        pdf.ln(2)
 
     heading()
     for line in data["lines"]:
-        values = [f"{line['qty']} {line['unit']}".strip(), money(line["price_paise"])]
+        values = [units(line["qty"], line["unit"]), money(line["price_paise"])]
         if mode != "none":
             values.insert(0, line["hsn"])
         if mode == "regular":
@@ -227,7 +244,7 @@ def _lines(pdf: Sheet, data: dict) -> None:
         values.append(money(line["total_paise"]))
         name = line["name"]
         if line.get("discount_paise"):
-            name += f"\nless discount {money(line['discount_paise'])}"
+            name += f"\n{money(line['discount_paise'])} discount taken off"
         pdf.write_in(9)
         tall = len(pdf.multi_cell(first - 2, 5, name, dry_run=True,
                                   output="LINES")) * 5
@@ -248,19 +265,36 @@ def _lines(pdf: Sheet, data: dict) -> None:
 def _totals(pdf: Sheet, data: dict) -> None:
     rows = []
     if data["tax_mode"] == "regular":
+        rates = {x["rate"] for x in data["lines"]}
+        rate = rates.pop() if len(rates) == 1 else None
+
+        def tax(name: str, share: float) -> str:
+            return name if rate is None else f"{name} {plain(rate * share)}"
         rows = [("Before tax", data["taxable"])]
-        rows += ([("IGST", data["igst"])] if data["igst"]
-                 else [("CGST", data["cgst"]), ("SGST", data["sgst"])])
-    if pdf.get_y() + 7 * len(rows) + 12 > pdf.h - 24:
+        rows += ([(tax("IGST", 1), data["igst"])] if data["igst"]
+                 else [(tax("CGST", 0.5), data["cgst"]), (tax("SGST", 0.5), data["sgst"])])
+    if pdf.get_y() + 6 * len(rows) + 16 > pdf.h - 24:
         pdf.add_page()
-    pdf.ln(1)
-    for label, amount in rows:
+    pdf.ln(1.5)
+    top, x = pdf.get_y(), pdf.l_margin + pdf.epw * 0.58
+    wide = pdf.epw * 0.42
+    pdf.write_in(8.5, colour=SOFT)
+    pdf.cell(0, 6, "Total in words", **NEXT)
+    pdf.write_in(9)
+    pdf.multi_cell(pdf.epw * 0.5, 4.8, total_in_words(data["total_paise"]), align="L", **NEXT)
+    below = pdf.get_y()
+    pdf.set_y(top)
+    for name, amount in rows:
+        pdf.set_x(x)
         pdf.write_in(9, colour=SOFT)
-        pdf.set_x(pdf.l_margin + pdf.epw * 0.55)
-        pdf.cell(pdf.epw * 0.2, 6, label)
+        pdf.cell(wide * 0.5, 6, name)
         pdf.write_in(9)
-        pdf.cell(pdf.epw * 0.25, 6, money(amount), align="R", **NEXT)
-    pdf.set_x(pdf.l_margin + pdf.epw * 0.55)
-    pdf.write_in(12, True)
-    pdf.cell(pdf.epw * 0.15, 9, "Total")
-    pdf.cell(pdf.epw * 0.3, 9, "₹" + money(data["total_paise"]), align="R", **NEXT)
+        pdf.cell(wide * 0.5, 6, money(amount), align="R", **NEXT)
+    if rows:
+        pdf.line(x, pdf.get_y() + 1.5, x + wide, pdf.get_y() + 1.5)
+        pdf.ln(3)
+    pdf.set_x(x)
+    pdf.write_in(13, True)
+    pdf.cell(wide * 0.35, 8, "Total")
+    pdf.cell(wide * 0.65, 8, "₹" + money(data["total_paise"]), align="R", **NEXT)
+    pdf.set_y(max(below, pdf.get_y()))

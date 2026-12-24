@@ -128,6 +128,8 @@ export type BillData = {
   igst?: number;
   total_paise: number;
   against?: { number: string; date: string };
+  /** The total in words, added when it is shown. */
+  words?: string;
 };
 export type PayPage = {
   order_no: number;
@@ -212,6 +214,7 @@ export type SavedBill = {
   customer_name: string;
   total_paise: number;
   created_at: string;
+  data: BillData;
 };
 
 export type Conversation = {
@@ -926,6 +929,15 @@ export const rupees = (paise: number) => {
   const amount = money.format(Math.abs(paise) / 100).replace(/\.(\d)$/, ".$10");
   return `${paise < 0 ? "-" : ""}₹${amount}`;
 };
+
+/** For a bill, where every amount shows its paise so the columns line up. */
+export const exact = (paise: number) => {
+  const text = rupees(paise);
+  return text.includes(".") ? text : `${text}.00`;
+};
+/** 2 pieces, 1 set. Delivery has no unit. */
+export const units = (qty: number, unit: string) =>
+  unit ? `${qty} ${unit}${qty === 1 ? "" : "s"}` : String(qty);
 
 /** What can still be promised: the shelf without parts kept for others. */
 export const free = (part: { stock_qty: number | null; held?: number | null }) =>

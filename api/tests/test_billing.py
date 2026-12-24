@@ -672,3 +672,14 @@ def test_every_bill_is_saved_and_can_be_found(client, order, bank):
                   {"search": order["customer_phone"], "month": month, "kind": "bill"}):
         assert find(**query) == [done["bill_no"]], query
     assert done["bill_no"] not in find(month="2020-01") + find(kind="credit")
+
+
+def test_a_total_in_words_the_indian_way():
+    for paise, words in ((0, "zero"), (1_900, "nineteen"), (8_000, "eighty"),
+                         (9_900, "ninety-nine"),
+                         (1_91_000, "one thousand nine hundred ten"),
+                         (1_29_000_00, "one lakh twenty-nine thousand"),
+                         (12_34_56_789_00, "twelve crore thirty-four lakh fifty-six thousand "
+                                           "seven hundred eighty-nine")):
+        assert billing.total_in_words(paise) == f"Rupees {words} only"
+    assert billing.total_in_words(88_050) == "Rupees eight hundred eighty and fifty paise only"

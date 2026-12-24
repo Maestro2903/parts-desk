@@ -547,7 +547,7 @@ function Choose(props: {
         <SelectTrigger aria-labelledby={`${props.id}-label`} className="h-10! w-full">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="max-h-72">
+        <SelectContent>
           {props.options.map(([id, label]) => (
             <SelectItem key={id} value={id}>
               {label}

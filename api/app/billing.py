@@ -276,7 +276,8 @@ def saved(conn: Connection, search: str, kind: str, month: str, page: int, size:
         ORDER BY b.created_at DESC, b.number DESC LIMIT %(n)s OFFSET %(skip)s""",
         {"k": kind, "from": start, "to": end, "q": search, "n": size,
          "skip": (page - 1) * size}).fetchall()
-    return {"bills": rows, "total": rows[0]["found"] if rows else 0}
+    return {"bills": [{**r, "data": shown(r)} for r in rows],
+            "total": rows[0]["found"] if rows else 0}
 
 
 def register(conn: Connection, month: str) -> str:
@@ -352,6 +353,32 @@ def _plain(text: str) -> str:
     return f"'{text}" if text[:1] in tuple("=+-@\t") else text
 
 
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen").split()
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def _words(n: int) -> str:
+    for size, name in ((10**7, "crore"), (10**5, "lakh"), (1000, "thousand"), (100, "hundred")):
+        if n >= size:
+            rest = n % size
+            return f"{_words(n // size)} {name}" + (f" {_words(rest)}" if rest else "")
+    if n < 20:
+        return ONES[n]
+    return TENS[n // 10 - 2] + (f"-{ONES[n % 10]}" if n % 10 else "")
+
+
+def total_in_words(paise: int) -> str:
+    """The way Indian bills write it: Rupees one lakh two hundred and fifty paise only."""
+    whole, cents = divmod(paise, 100)
+    return f"Rupees {_words(whole)}" + (f" and {_words(cents)} paise" if cents else "") + " only"
+
+
+def shown(bill: dict | None) -> dict | None:
+    """A saved bill with its total in words, which older bills don't have."""
+    return bill and {**bill["data"], "words": total_in_words(bill["total_paise"])}
+
+
 def sample(shop: dict) -> dict:
     """What the next bill would look like, for the setup page."""
     now = datetime.now(IST)
@@ -361,5 +388,7 @@ def sample(shop: dict) -> dict:
               "price_paise": 32000, "total_paise": 64000, "hsn": None, "gst_rate": None},
              {"name": "Air Filter - Honda Activa 6G", "qty": 1, "unit": "piece",
               "price_paise": 24500, "total_paise": 24500, "hsn": None, "gst_rate": None}]
-    return {**_data(shop, 1024, to, lines), "number": f"{shop['prefix']}/{year_of(now)}/0001",
+    data = _data(shop, 1024, to, lines)
+    return {**data, "words": total_in_words(data["total_paise"]),
+            "number": f"{shop['prefix']}/{year_of(now)}/0001",
             "date": now.isoformat(timespec="seconds")}

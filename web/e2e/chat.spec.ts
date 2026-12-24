@@ -28,6 +28,7 @@ test("an order goes from the chat to the shop and back", async ({ page, customer
 });
 
 test("many parts from the list fit in one message", async ({ page, customer }) => {
+  test.slow(); // thirty clicks take GitHub's machine most of the usual half minute
   await customer(page);
   const parts = page.getByRole("complementary").getByRole("button", { name: /^Add / });
   for (let i = 0; i < 30; i++) await parts.nth(i).click();

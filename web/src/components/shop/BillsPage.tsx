@@ -7,6 +7,7 @@ import { useApp } from "@/components/AppShell";
 import { day } from "@/components/BillPaper";
 import { SearchBox } from "@/components/Catalogue";
 import { TableLoading } from "@/components/Loading";
+import { BillPreview } from "@/components/shop/BillPreview";
 import { PageBar } from "@/components/PageBar";
 import { Pager } from "@/components/Pager";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,7 @@ export function BillsPage() {
   const [found, setFound] = useState<{ bills: SavedBill[]; total: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const [list] = useState(months);
+  const [open, setOpen] = useState<number | null>(null);
   const turn = useRef(0);
 
   const load = useCallback(() => {
@@ -128,7 +130,7 @@ export function BillsPage() {
           <SelectTrigger aria-label="Month" className="flex-1 sm:w-44 sm:flex-none">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="max-h-80">
+          <SelectContent>
             <SelectItem value="any">Any month</SelectItem>
             {list.map(([id, label]) => (
               <SelectItem key={id} value={id}>
@@ -187,20 +189,22 @@ export function BillsPage() {
               </tr>
             </thead>
             <tbody key={`${kind} ${month} ${page}`} className="animate-in duration-200 fade-in-0">
-              {found.bills.map((bill) => (
+              {found.bills.map((bill, index) => (
                 <tr
                   key={bill.id}
-                  className="tabular-nums [&>td]:h-13 [&>td]:border-b [&>td]:px-3 [&>td]:transition-colors hover:[&>td]:bg-muted/60"
+                  onClick={(event) => {
+                    if (!(event.target as Element).closest("a, button")) setOpen(index);
+                  }}
+                  className="cursor-pointer tabular-nums [&>td]:h-13 [&>td]:border-b [&>td]:px-3 [&>td]:transition-colors hover:[&>td]:bg-muted/60"
                 >
                   <td>
-                    <a
-                      href={billFile(bill.order_id, bill.kind)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    <button
+                      type="button"
+                      onClick={() => setOpen(index)}
+                      className="rounded text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {bill.number}
-                    </a>
+                    </button>
                     {bill.kind === "credit" && (
                       <span className="block text-[0.8125rem] text-muted-foreground">
                         Credit note
@@ -240,6 +244,7 @@ export function BillsPage() {
           </table>
         )}
       </div>
+      <BillPreview bills={found?.bills ?? []} at={open} onAt={setOpen} orderLink />
       {found && found.total > 0 && (
         <Pager what="bills" page={page} size={SIZE} total={found.total} onPage={setPage} />
       )}

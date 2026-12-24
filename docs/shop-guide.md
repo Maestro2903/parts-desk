@@ -23,8 +23,8 @@ What each page does, and the rules behind orders, money and parcels.
 - `/shop/stock` lists every part, with search, filters, sorting and pages. Opening a part shows its photo, orders, the
   names customers use for it, and a history of every sale, delivery and change.
 - `/shop/payments` lists what is still to collect, what was paid and what must go back.
-- `/shop/bills` keeps every bill and credit note, to search, open or save as a PDF, with a monthly spreadsheet and
-  HSN summary.
+- `/shop/bills` keeps every bill and credit note. Click one to read it, print it or save the PDF, and use the left and right
+  arrow keys to go through them. Each month has a spreadsheet and an HSN summary.
 - `/shop/billing` has the logo and details on the bills, GST, the UPI ID and the Razorpay setup, with a live preview.
 - `/shop/hsn` checks every part's HSN code against the official list, and fixes many parts at once.
 - `/shop/team` is where the owner gives each person a login ID, a password and a role, or turns them off.
@@ -94,7 +94,10 @@ one connection block it for 15 minutes.
 ## Payments and bills
 
 Approving an order sends the customer a link to its own page, `/bill/{token}` on the chat address. They pay there, and find
-the bill there afterwards, on screen and as a PDF. The long random token is the only key to that page.
+the bill there afterwards, on screen and as a PDF. A cancelled order shows its credit note, with the first bill beside it. The
+long random token is the only key to that page.
+
+![A saved bill open on the Bills page](images/bills.webp)
 
 | Way to pay | Who confirms it |
 |---|---|

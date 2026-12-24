@@ -336,7 +336,8 @@ def test_search_finds_orders_and_treats_symbols_as_text(client, chat, order_of):
     def search(q):
         found = client.get("/api/staff/orders", headers=STAFF, params={"search": q}).json()
         return [o["order_no"] for o in found["orders"]]
-    assert search(str(order["order_no"])) == [order["order_no"]]
+    # Phone numbers are searched too, and a made-up one can hold the same digits.
+    assert order["order_no"] in search(str(order["order_no"]))
     assert order["order_no"] in search("air filter") and order["order_no"] not in search("clutch")
     assert search("%") == search("_") == []
 

@@ -84,7 +84,7 @@ class Till:
             "ready": bool(order["ready_at"]) and not order["handed_over_at"],
             "address": address_for(order), "parcel": parcel_for(order),
             "paid": paid and {"method": paid["method"], "at": paid["paid_at"]},
-            "bill": bill and bill["data"], "credit": credit and credit["data"]}
+            "bill": billing.shown(bill), "credit": billing.shown(credit)}
 
     def start(self, order_id) -> str:
         """The address of a payment link for this order, reusing one that is still open."""

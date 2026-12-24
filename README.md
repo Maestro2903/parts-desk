@@ -78,7 +78,8 @@ delivery, and approve. On a phone these are separate screens.
 ### Payments and GST bills
 
 After approval, the customer gets a link to pay with Razorpay, UPI or cash. The bill appears on the same page and as a PDF,
-with GST worked out and HSN codes checked against the official list. Part payments, refunds and credit notes are covered too.
+with GST worked out and HSN codes checked against the official list. Staff can open, print or save any bill. Part payments,
+refunds and credit notes are covered too.
 
 <p align="center">
   <img src="docs/images/bill-phone.webp" width="300" alt="A paid tax invoice on a phone">

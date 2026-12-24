@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/AppShell";
 import { day } from "@/components/BillPaper";
+import { OpenBill } from "@/components/shop/BillPreview";
 import { field } from "@/components/shop/PartForm";
 import { STATES } from "@/components/shop/states";
 import { Button } from "@/components/ui/button";
@@ -238,7 +239,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
               </Button>
             </>
           )}
-          {order.bill_no && (
+          {order.bill_no && !taker && (
             <Button size="sm" variant="outline" asChild>
               <a href={billFile(order.id, "bill")} target="_blank" rel="noreferrer">
                 <FileText aria-hidden="true" />
@@ -246,14 +247,12 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
               </a>
             </Button>
           )}
+          {order.bill_no && taker && (
+            <OpenBill orderId={order.id} number={order.bill_no} kind="bill" />
+          )}
           {order.bill_no && !due && taker && <ShareLink order={order} />}
-          {order.credit_no && (
-            <Button size="sm" variant="outline" asChild>
-              <a href={billFile(order.id, "credit")} target="_blank" rel="noreferrer">
-                <FileText aria-hidden="true" />
-                Credit note
-              </a>
-            </Button>
+          {order.credit_no && taker && (
+            <OpenBill orderId={order.id} number={order.credit_no} kind="credit" />
           )}
           {confirmed &&
             can("pack") &&
@@ -562,7 +561,7 @@ function Details(props: {
           <SelectTrigger aria-labelledby="to-state" className="h-10! w-full">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="max-h-72">
+          <SelectContent>
             <SelectItem value="same">Where the parts are delivered or collected</SelectItem>
             {STATES.map(([code, name]) => (
               <SelectItem key={code} value={code}>

@@ -167,21 +167,23 @@ export function PanelLoading({ label, rows = 3 }: { label: string; rows?: number
 export function BillLoading() {
   return (
     <main
-      className="mx-auto max-w-xl space-y-5 px-4 py-6 sm:py-10"
+      className="mx-auto grid max-w-xl gap-5 px-4 py-6 sm:py-10 lg:max-w-5xl lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-8"
       role="status"
       aria-label="Loading"
     >
-      <div className="flex items-center gap-3">
-        <Skeleton className="size-11" />
-        <div className="space-y-2">
-          <Skeleton className="h-4 w-36" />
-          <Skeleton className="h-3 w-20" />
+      <div className="space-y-5">
+        <div className="flex items-center gap-3">
+          <Skeleton className="size-11" />
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-36" />
+            <Skeleton className="h-3 w-20" />
+          </div>
         </div>
-      </div>
-      <div className="rounded-2xl bg-card p-5 shadow-card sm:p-6">
-        <Skeleton className="h-9 w-32" />
-        <Skeleton className="mt-3 h-3.5 w-16" />
-        <Skeleton className="mt-6 h-12" />
+        <div className="rounded-2xl bg-card p-5 shadow-card sm:p-6">
+          <Skeleton className="h-3.5 w-16" />
+          <Skeleton className="mt-3 h-9 w-32" />
+          <Skeleton className="mt-6 h-12" />
+        </div>
       </div>
       <div className="divide-y rounded-2xl bg-card px-5 shadow-card sm:px-6">
         {[0, 1, 2].map((i) => (
