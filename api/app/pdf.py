@@ -161,22 +161,25 @@ def _lines(pdf: Sheet, data: dict) -> None:
 
     heading()
     for line in data["lines"]:
-        values = [f"{line['qty']} {line['unit']}", money(line["price_paise"])]
+        values = [f"{line['qty']} {line['unit']}".strip(), money(line["price_paise"])]
         if mode != "none":
             values.insert(0, line["hsn"])
         if mode == "regular":
             values += [money(line["taxable"]), plain(line["rate"]),
                        money(line["cgst"] + line["sgst"] + line["igst"])]
         values.append(money(line["total_paise"]))
+        name = line["name"]
+        if line.get("discount_paise"):
+            name += f"\nless discount {money(line['discount_paise'])}"
         pdf.write_in(9)
-        tall = len(pdf.multi_cell(first - 2, 5, line["name"], dry_run=True,
+        tall = len(pdf.multi_cell(first - 2, 5, name, dry_run=True,
                                   output="LINES")) * 5
         if pdf.get_y() + tall > pdf.h - 24:
             pdf.add_page()
             heading()
             pdf.write_in(9)
         y = pdf.get_y()
-        pdf.multi_cell(first - 2, 5, line["name"], align="L", new_x=XPos.RIGHT, new_y=YPos.TOP)
+        pdf.multi_cell(first - 2, 5, name, align="L", new_x=XPos.RIGHT, new_y=YPos.TOP)
         pdf.set_xy(pdf.l_margin + first, y)
         for (_, _, align), wide, value in zip(columns[1:], widths[1:], values, strict=True):
             pdf.cell(wide, 5, value, align=align)

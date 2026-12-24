@@ -192,7 +192,7 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
               ? `Handed over ${day(order.handed_over_at)}`
               : confirmed
                 ? order.ready_at
-                  ? `Ready since ${day(order.ready_at)}`
+                  ? `${order.delivery_paise ? "Sent out" : "Ready since"} ${day(order.ready_at)}`
                   : "Not packed yet"
                 : "Never handed over"}
             {order.bill_no ? `, bill ${order.bill_no}` : ""}
@@ -231,12 +231,16 @@ export function Money(props: { order: ShopOrder; busy: boolean; act: Act; onCanc
               onClick={() =>
                 act(async (now) => {
                   const next = await readyToCollect(now);
-                  toast("The customer has been told to come");
+                  toast(
+                    now.delivery_paise
+                      ? "The customer knows it's on the way"
+                      : "The customer has been told to come",
+                  );
                   return next;
                 })
               }
             >
-              Ready to collect
+              {order.delivery_paise ? "Out for delivery" : "Ready to collect"}
             </Button>
           )}
           {confirmed && !order.handed_over_at && (

@@ -78,7 +78,7 @@ function Messages({ order, messages }: Opened) {
                   )
                 }
                 mine={message.direction === "out"}
-                by={message.staff ? "Shop staff" : undefined}
+                by={message.staff ?? undefined}
                 first={first}
                 time={message.created_at}
                 read={message.status !== "failed"}
@@ -96,11 +96,15 @@ const WHAT: Record<OrderEvent["action"], (event: OrderEvent) => string> = {
   submitted: () => "Drafted from the chat",
   flagged: (event) => event.after?.reason ?? "Marked for a look",
   edited: (event) => `Changed the order, now ${rupees(event.after?.total_paise ?? 0)}`,
+  offered: (event) => `Offered what is in stock, ${rupees(event.after?.total_paise ?? 0)}`,
+  offer_yes: (event) => `Agreed to what is in stock, ${rupees(event.after?.total_paise ?? 0)}`,
+  offer_wait: () => "Chose to wait for the stock",
+  offer_stopped: () => "Stopped waiting for an answer about the stock",
   cancel_asked: () => "Asked to cancel",
   kept: () => "Kept the order",
   says_paid: () => "Said they paid by UPI",
   paid: (event) => `Paid ${rupees(event.after?.total_paise ?? 0)} ${event.after?.reason ?? ""}`,
-  ready: () => "Said the parts are ready",
+  ready: () => "Told the customer the parts are ready",
   handed_over: () => "Handed over the parts",
   refund_sent: (event) => `Sent back ${rupees(event.after?.total_paise ?? 0)}`,
   refunded: (event) =>

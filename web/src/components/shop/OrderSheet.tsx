@@ -3,6 +3,8 @@ import { cn } from "cn";
 import { Copy, MessageCircle, Minus, Phone, Plus, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Extras } from "@/components/shop/Extras";
+import { Offer } from "@/components/shop/Offer";
 import { Money } from "@/components/shop/Money";
 import { PartPicker } from "@/components/shop/PartPicker";
 import { PartPhoto } from "@/components/PartPhoto";
@@ -42,6 +44,8 @@ export const blockerFor = (order: ShopOrder) => {
   if (unfinished) {
     return `${unfinished === 1 ? "One line still needs" : `${unfinished} lines still need`} a part or quantity.`;
   }
+  if (order.offer?.status === "open") return "Waiting for the customer to answer.";
+  if (order.offer && short) return "Waiting for stock.";
   if (short) return `Not enough stock for ${short === 1 ? "one line" : `${short} lines`}.`;
   return null;
 };
@@ -56,12 +60,13 @@ export function OrderSheet(props: {
   declining: boolean;
   setDeclining: (open: boolean) => void;
   onSave: (lines: LineEdit[]) => void;
+  onExtras: (discount: number, delivery: number) => void;
   onApprove: () => void;
   onDecline: (reason: string) => void;
   onCancel: (reason: string) => void;
   onAskAgain: () => void;
   onTakeOver: () => void;
-  /** Run a payment, handing over or bill step. */
+  /** Run a payment, handing over, bill or stock step. */
   onMoney: (change: (order: ShopOrder) => Promise<ShopOrder>) => void;
   /** Show the messages, on screens where they aren't already beside the order. */
   onWrite: () => void;
@@ -115,6 +120,8 @@ export function OrderSheet(props: {
               </div>
             </div>
           )}
+
+          <Offer order={order} parts={props.parts} busy={busy} act={props.onMoney} />
 
           <div className="mt-6 rounded-2xl shadow-card">
             <ul>
@@ -210,6 +217,7 @@ export function OrderSheet(props: {
                 );
               })}
             </ul>
+            <Extras order={order} busy={busy} onSave={props.onExtras} />
             <div className="flex min-h-15 items-center justify-between gap-4 rounded-b-2xl bg-muted/60 px-4 py-2.5 sm:px-5">
               {open ? (
                 <PartPicker

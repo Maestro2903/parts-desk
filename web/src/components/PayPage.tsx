@@ -169,7 +169,11 @@ export function PayPage({ token }: { token: string }) {
           )}
 
           {page.ready && page.status === "confirmed" && (
-            <p className="mt-3 font-medium text-brand">Your parts are ready to collect.</p>
+            <p className="mt-3 font-medium text-brand">
+              {page.delivery_paise
+                ? "Your parts are on the way."
+                : "Your parts are ready to collect."}
+            </p>
           )}
           {unpaid && !checking && (
             <div className="mt-5 space-y-4">
@@ -249,11 +253,19 @@ export function PayPage({ token }: { token: string }) {
         ) : (
           <section aria-label="Order" className="rounded-2xl bg-card px-5 py-1 shadow-card sm:px-6">
             <ul className="divide-y">
-              {page.lines.map((line, index) => (
+              {[
+                ...page.lines,
+                ...(page.discount_paise
+                  ? [{ name: "Discount", qty: 0, total_paise: -page.discount_paise }]
+                  : []),
+                ...(page.delivery_paise
+                  ? [{ name: "Delivery", qty: 0, total_paise: page.delivery_paise }]
+                  : []),
+              ].map((line, index) => (
                 <li key={index} className="flex justify-between gap-4 py-3">
                   <span className="min-w-0 wrap-anywhere">
                     {line.name}
-                    <span className="text-muted-foreground"> x {line.qty}</span>
+                    {line.qty > 0 && <span className="text-muted-foreground"> x {line.qty}</span>}
                   </span>
                   <span className="font-medium tabular-nums">{rupees(line.total_paise)}</span>
                 </li>

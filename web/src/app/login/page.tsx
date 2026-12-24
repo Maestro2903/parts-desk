@@ -25,6 +25,8 @@ const EXAMPLE: Slip = {
   bill_no: null,
   handed_over: false,
   ready: false,
+  discount_paise: 0,
+  delivery_paise: 0,
   status: "confirmed",
   created_at: "2026-01-01T00:00:00Z",
   lines: [

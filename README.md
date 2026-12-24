@@ -50,6 +50,7 @@ Every other address is the staff side:
   names customers use for it, and a history of every sale, delivery and change.
 - `/shop/payments` lists what is still to collect, what was paid and what must go back.
 - `/shop/billing` has the logo and details on the bills, GST, the UPI ID and the Razorpay setup, with a live preview.
+- `/shop/team` is where the owner gives each person their own password, or turns it off.
 - `/shop/customers` lists who has ordered, how often and how much.
 - `/shop/whatsapp` shows whether WhatsApp is connected, and how to connect it.
 
@@ -67,8 +68,10 @@ customers.
 
 The shop pages share one frame (`web/src/components/AppShell.tsx`), so the sidebar stays put between them.
 
-Staff share one password, `STAFF_API_TOKEN`. The backend checks it on every staff request, so the split between the two
-addresses is not what keeps orders private. Ten wrong passwords from one connection block it for 15 minutes. Demo stock refills a day after it was last sold, back to the last count
+The owner signs in with `STAFF_API_TOKEN` and gives everyone else their own password on the Team page, so an order's history
+shows who did what. Staff can do everything except open Team and Bill setup. Passwords are stored only as a keyed hash made
+with `PROXY_SECRET`, so changing that secret means giving out new ones. The backend checks the password on every staff
+request, so the split between the two addresses is not what keeps orders private. Ten wrong passwords from one connection block it for 15 minutes. Demo stock refills a day after it was last sold, back to the last count
 staff set.
 
 The overview starts with 84 made-up past orders. Set `SAMPLE_HISTORY=false` before the first start to leave them out.
@@ -165,6 +168,25 @@ Bills:
   them. GST rates and HSN codes are the shop's to check with an accountant.
 - A GST bill of ₹50,000 or more waits for the customer's name and address.
 
+When stock is short:
+
+- Stock is checked again each time an order is opened, not only when it was drafted. The order then shows a message to the
+  customer, already written in their language, with what is there and the new total. Staff can change the quantity, offer
+  another part or add a note. Nothing goes out until they press Send.
+- The customer can say yes, wait, or cancel, by tapping or typing. Anything else they write goes to staff, and the choices
+  still work.
+- A yes only changes the draft, and staff approve it as usual. They are warned if the stock or a price moved meanwhile.
+- If nothing is left, the customer is only asked whether to wait. An alert appears when stock is back for an order that waits.
+- With no answer after 30 minutes there is an alert. Staff can ask again, or record what they heard on the phone.
+- Changing, approving or declining the order closes the question, so a late tap does nothing. Offered parts are not held back.
+
+Discount and delivery:
+
+- Staff can add either before approving. The server works out the total, and refuses a discount that leaves less than ₹1.
+- A discount is shared across the parts on a GST bill, which lowers the tax too. Delivery is its own line, taxed at the rate
+  of the costliest part. Check that rule with an accountant.
+- With a delivery charge, "Ready to collect" becomes "Out for delivery".
+
 After approval:
 
 - "Ready to collect" tells the customer to come, with the shop's address. "Hand over" records that they took the parts.
@@ -214,6 +236,17 @@ cd api && uv run pytest               # needs the database running
 cd web && pnpm check && pnpm build
 ```
 
+The whole API can also be tested with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):
+99 requests that follow orders from the first message to the refund, and try forged payments, wrong passwords, old copies and short stock.
+
+```sh
+npm install -g postman-cli
+cd api && uv run python -m tests.postman.run
+```
+
+It starts its own server with an empty database and a pretend Razorpay, and removes both afterwards. Nothing is uploaded to
+Postman. The collection in `api/tests/postman/` can also be opened in the Postman app.
+
 ## Hosting
 
 - `web/`: Next.js on Vercel. Its `/api` route forwards to the backend.
@@ -227,7 +260,7 @@ cd web && pnpm check && pnpm build
 
 - Meaning-based search is built and tested with fake vectors. It hasn't run with the real model.
 - "Both mirrors" is treated as unclear and asked about.
-- Razorpay has only been tested with a stand-in. Part payments, delivery charges and discounts aren't supported.
-- Everyone on the staff shares one password, so the history can't tell people apart.
+- Razorpay has only been tested with a stand-in. Part payments aren't supported.
+- Staff can't change their own password. The owner makes a new one for them.
 - Tamil and Hindi replies need a check by a native speaker.
 - The whole catalogue is loaded for each match. That is fine for hundreds of parts, not thousands.

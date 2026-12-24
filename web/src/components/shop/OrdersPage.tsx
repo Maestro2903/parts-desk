@@ -23,6 +23,7 @@ import {
   loadOrder,
   loadQueue,
   rupees,
+  saveExtras,
   saveLines,
   takeOver,
   when,
@@ -43,6 +44,14 @@ const TABS: { id: OrderStatus; empty: string }[] = [
 ];
 
 export type Opened = { order: ShopOrder; messages: ShopMessage[]; events: OrderEvent[] };
+
+/** Orders that can't simply be approved, or now can. */
+const STOCK = {
+  short: "Not enough stock",
+  asked: "Waiting for their answer",
+  waiting: "Waiting for stock",
+  back: "Stock is back",
+};
 
 const says = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
@@ -435,6 +444,10 @@ function OrdersDesk() {
                       <span className="pt-0.5 text-[0.8125rem] font-semibold text-brand">
                         {NEWS[order.news ?? "replied"].label}
                       </span>
+                    ) : order.stock ? (
+                      <span className="pt-0.5 text-[0.8125rem] font-medium text-look">
+                        {STOCK[order.stock]}
+                      </span>
                     ) : tab === "confirmed" ? (
                       order.payable && (
                         <span className="col-span-2 flex flex-wrap gap-x-3 pt-0.5 text-[0.8125rem] text-muted-foreground">
@@ -442,7 +455,9 @@ function OrdersDesk() {
                           {order.handed_over
                             ? "Handed over"
                             : order.ready
-                              ? "Ready to collect"
+                              ? order.delivery
+                                ? "Out for delivery"
+                                : "Ready to collect"
                               : "To pack"}
                         </span>
                       )
@@ -510,6 +525,9 @@ function OrdersDesk() {
                 declining={declining}
                 setDeclining={setDeclining}
                 onSave={(lines: LineEdit[]) => void act((order) => saveLines(order, lines))}
+                onExtras={(discount, delivery) =>
+                  void act((order) => saveExtras(order, discount, delivery))
+                }
                 onApprove={approve}
                 onDecline={(reason) => void act((order) => declineOrder(order, reason))}
                 onCancel={(reason) => void act((order) => cancelOrder(order, reason))}

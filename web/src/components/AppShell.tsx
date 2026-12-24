@@ -11,6 +11,7 @@ import {
   Package,
   ReceiptText,
   Search,
+  UserRoundCog,
   Users,
   Wallet,
   type LucideIcon,
@@ -33,7 +34,7 @@ import { ThemeButton } from "@/components/ThemeButton";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { loadAlerts, loadQueue, loadShopParts, signOut, type Part } from "@/lib/api";
+import { loadAlerts, loadMe, loadQueue, loadShopParts, signOut, type Part } from "@/lib/api";
 import { CHAT_URL } from "@/lib/site";
 
 type App = {
@@ -72,7 +73,14 @@ export const toggleSidebar = () => {
 };
 
 /** On a phone, `extra` pages are in the "More" menu instead of the bar. */
-type NavItem = { href: string; label: string; icon: LucideIcon; extra?: boolean };
+type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  extra?: boolean;
+  /** Hidden from staff. The server refuses them too. */
+  owner?: boolean;
+};
 const NAV: { heading: string; items: NavItem[] }[] = [
   {
     heading: "Shop",
@@ -87,7 +95,8 @@ const NAV: { heading: string; items: NavItem[] }[] = [
   {
     heading: "Setup",
     items: [
-      { href: "/shop/billing", label: "Bill setup", icon: ReceiptText, extra: true },
+      { href: "/shop/billing", label: "Bill setup", icon: ReceiptText, extra: true, owner: true },
+      { href: "/shop/team", label: "Team", icon: UserRoundCog, extra: true, owner: true },
       { href: "/shop/alerts", label: "Alerts", icon: Bell, extra: true },
       { href: "/shop/whatsapp", label: "WhatsApp", icon: MessageCircle, extra: true },
     ],
@@ -103,6 +112,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [waiting, setWaiting] = useState(0);
   const [problems, setProblems] = useState(0);
   const [menu, setMenu] = useState(false);
+  const [me, setMe] = useState<{ name: string; owner: boolean } | null>(null);
 
   const reloadParts = useCallback(() => {
     setPartsFailed(false);
@@ -111,6 +121,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     reloadParts();
+    loadMe().then(setMe, () => {});
     loadQueue("awaiting_approval", "", 1, 1).then(
       (queue) => setWaiting(queue.counts.awaiting_approval ?? 0),
       () => {},
@@ -194,31 +205,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {group.heading}
                 </h2>
                 <div className="space-y-0.5">
-                  {group.items.map((item) => (
-                    <Hint key={item.href} label={item.label}>
-                      <Link
-                        href={item.href}
-                        aria-current={path === item.href ? "page" : undefined}
-                        className={cn(
-                          "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                          path === item.href && "bg-card text-foreground shadow-card",
-                        )}
-                      >
-                        <item.icon className="size-4 shrink-0" aria-hidden="true" />
-                        <span className="mini:sr-only">{item.label}</span>
-                        <Count
-                          n={
-                            item.href === "/shop"
-                              ? waiting
-                              : item.href === "/shop/alerts"
-                                ? problems
-                                : 0
-                          }
-                          word={item.href === "/shop" ? "waiting" : "to look at"}
-                        />
-                      </Link>
-                    </Hint>
-                  ))}
+                  {group.items
+                    .filter((item) => !item.owner || me?.owner)
+                    .map((item) => (
+                      <Hint key={item.href} label={item.label}>
+                        <Link
+                          href={item.href}
+                          aria-current={path === item.href ? "page" : undefined}
+                          className={cn(
+                            "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                            path === item.href && "bg-card text-foreground shadow-card",
+                          )}
+                        >
+                          <item.icon className="size-4 shrink-0" aria-hidden="true" />
+                          <span className="mini:sr-only">{item.label}</span>
+                          <Count
+                            n={
+                              item.href === "/shop"
+                                ? waiting
+                                : item.href === "/shop/alerts"
+                                  ? problems
+                                  : 0
+                            }
+                            word={item.href === "/shop" ? "waiting" : "to look at"}
+                          />
+                        </Link>
+                      </Hint>
+                    ))}
                 </div>
               </div>
             ))}
@@ -244,7 +257,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="flex-1 justify-start gap-2.5 px-2.5! text-muted-foreground mini:flex-none"
                 >
                   <LogOut aria-hidden="true" />
-                  <span className="mini:hidden">Sign out</span>
+                  <span className="truncate mini:hidden">
+                    Sign out{me && !me.owner && ` ${me.name}`}
+                  </span>
                 </Button>
               </Hint>
               <ThemeButton className="text-muted-foreground" />
@@ -287,6 +302,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <CommandMenu
         open={menu}
         onOpenChange={setMenu}
+        owner={me?.owner ?? false}
         parts={parts ?? []}
         onLeave={leave}
         go={(href) => router.push(href)}

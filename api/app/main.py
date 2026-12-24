@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from . import billing, media, orders, photos, shop, whatsapp
+from . import billing, media, offers, orders, photos, shop, team, whatsapp
 from .alerts import PushFailed
 from .config import Settings, get_settings
 from .db import make_pool, migrate
@@ -73,6 +73,7 @@ class EditLine(BaseModel):
 class ShopUser:
     id: str
     name: str
+    owner: bool
 
 
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)]
@@ -208,6 +209,40 @@ class PartName(BaseModel):
     name: Words
 
 
+class Extras(Decision):
+    discount_paise: int = Field(ge=0, le=100_000_000)
+    delivery_paise: int = Field(ge=0, le=10_000_000)
+
+
+class OfferLine(BaseModel):
+    line_id: UUID
+    part_id: UUID
+    qty: int = Field(ge=0, le=9999)
+
+
+class Offer(Decision):
+    """Lines left out are worked out from the stock."""
+    lines: list[OfferLine] = Field(default=[], max_length=50)
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+    def changes(self) -> list[dict]:
+        return [{"line_id": str(x.line_id), "part_id": str(x.part_id), "qty": x.qty}
+                for x in self.lines]
+
+
+class OfferAnswer(BaseModel):
+    answer: Literal["yes", "wait", "stop"]
+
+
+class Person(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]
+
+
+class PersonChange(BaseModel):
+    """Without `active`, the person gets a new password."""
+    active: bool | None = None
+
+
 class Edit(Decision):
     lines: list[EditLine] = Field(min_length=1, max_length=50)
 
@@ -222,6 +257,7 @@ def public_slip(order: dict) -> dict:
         "pay_state": order["pay_state"], "bill_no": order["bill_no"],
         "handed_over": order["handed_over_at"] is not None,
         "ready": order["ready_at"] is not None,
+        "discount_paise": order["discount_paise"], "delivery_paise": order["delivery_paise"],
         "lines": [{
             "id": x["id"], "qty": x["qty"], "name": x["part_name"] or x["raw_text"],
             "short": bool(x["part_id"] and x["qty"] and not x["stock_ok"]),
@@ -321,16 +357,25 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         if not authorization:
             raise HTTPException(401, "Sign in to open the shop.")
         expected = f"Bearer {settings.staff_api_token}"
-        if not settings.staff_api_token or not hmac.compare_digest(authorization.encode(),
-                                                                   expected.encode()):
-            wrong.append(time.monotonic())
-            raise HTTPException(401, "That password isn't right.")
         with d.pool.connection() as conn:
+            if not settings.staff_api_token or not hmac.compare_digest(authorization.encode(),
+                                                                       expected.encode()):
+                person = team.who(conn, authorization.removeprefix("Bearer "),
+                                  settings.proxy_secret)
+                if not person:
+                    wrong.append(time.monotonic())
+                    raise HTTPException(401, "That password isn't right.")
+                return ShopUser(person["id"], person["name"], False)
             row = conn.execute("SELECT id::text, name FROM staff WHERE email = %s AND active",
                                (STAFF_EMAIL,)).fetchone()
         if not row:
             raise HTTPException(403, "This staff account is turned off.")
-        return ShopUser(row["id"], row["name"])
+        return ShopUser(row["id"], row["name"], True)
+
+    def shop_owner(user: Annotated[ShopUser, Depends(shop_user)]) -> ShopUser:
+        if not user.owner:
+            raise HTTPException(403, "Only the owner can do this.")
+        return user
 
     def existing(order_id: UUID, d: Annotated[Desk, Depends(desk)],
                  _: Annotated[ShopUser, Depends(shop_user)]) -> UUID:
@@ -342,6 +387,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
     DeskDep = Annotated[Desk, Depends(desk)]
     Customer = Annotated[dict, Depends(session_customer)]
     Staff = Annotated[ShopUser, Depends(shop_user)]
+    Owner = Annotated[ShopUser, Depends(shop_owner)]
     OrderId = Annotated[UUID, Depends(existing)]
 
     @app.get("/healthz")
@@ -567,17 +613,17 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                              "secret": webhook_secret(settings)}}
 
     @app.get("/api/staff/billing")
-    def bill_setup(d: DeskDep, user: Staff):
+    def bill_setup(d: DeskDep, user: Owner):
         with d.pool.connection() as conn:
             return setup(d, billing.profile(conn))
 
     @app.put("/api/staff/billing")
-    def save_setup(body: Profile, d: DeskDep, user: Staff):
+    def save_setup(body: Profile, d: DeskDep, user: Owner):
         with d.pool.connection() as conn:
             return setup(d, billing.save_profile(conn, body.model_dump()))
 
     @app.put("/api/staff/billing/logo")
-    async def put_logo(request: Request, d: DeskDep, user: Staff):
+    async def put_logo(request: Request, d: DeskDep, user: Owner):
         data = await request.body()
         if len(data) > photos.MAX_BYTES:
             raise HTTPException(413, "That file is over 4 MB. Choose a smaller one.")
@@ -588,7 +634,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         return await run_in_threadpool(store)
 
     @app.delete("/api/staff/billing/logo")
-    def drop_logo(d: DeskDep, user: Staff):
+    def drop_logo(d: DeskDep, user: Owner):
         with d.pool.connection() as conn:
             return setup(d, billing.save_logo(conn, None))
 
@@ -762,7 +808,25 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
 
     @app.get("/api/staff/me")
     def me(user: Staff):
-        return {"name": user.name}
+        return {"name": user.name, "owner": user.owner}
+
+    @app.get("/api/staff/team")
+    def list_team(d: DeskDep, user: Owner):
+        with d.pool.connection() as conn:
+            return {"people": team.people(conn)}
+
+    @app.post("/api/staff/team", status_code=201)
+    def add_person(body: Person, d: DeskDep, user: Owner):
+        with d.pool.connection() as conn:
+            return team.add(conn, body.name, settings.proxy_secret)
+
+    @app.post("/api/staff/team/{person_id}")
+    def change_person(person_id: UUID, body: PersonChange, d: DeskDep, user: Owner):
+        with d.pool.connection() as conn:
+            changed = team.change(conn, person_id, settings.proxy_secret, body.active)
+        if not changed:
+            raise HTTPException(404, "That person isn't on the team.")
+        return changed
 
     @app.get("/api/staff/orders")
     def list_orders(d: DeskDep, user: Staff,
@@ -789,12 +853,19 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
             rows = conn.execute(f"""
                 SELECT o.id::text, o.order_no, c.name AS customer_name, o.status, o.needs_person,
                        o.reply_waiting, o.news, o.payable, o.ready_at IS NOT NULL AS ready,
+                       o.delivery_paise > 0 AS delivery,
+                       CASE WHEN o.status <> 'awaiting_approval' THEN NULL
+                            WHEN f.status = 'open' THEN 'asked'
+                            WHEN {orders.SHORT}
+                            THEN CASE WHEN f.status = 'waiting' THEN 'waiting' ELSE 'short' END
+                            WHEN f.status = 'waiting' THEN 'back' END AS stock,
                        o.handed_over_at IS NOT NULL AS handed_over, {orders.UNPAID} AS unpaid,
                        o.total_paise, o.created_at, o.approved_at, count(*) OVER () AS found,
                        (SELECT array_agg(coalesce(p.name, l.raw_text) ORDER BY l.position)
                         FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
                         WHERE l.order_id = o.id) AS items
                 FROM orders o JOIN customers c ON c.id = o.customer_id
+                LEFT JOIN offers f ON f.order_id = o.id AND f.status IN ('open', 'waiting')
                 WHERE o.status = ANY(%(s)s) AND {kept}
                   AND (o.order_no::text LIKE %(q)s OR c.name ILIKE %(q)s
                       OR {orders.PHONE} LIKE %(q)s OR EXISTS (
@@ -824,7 +895,7 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
                 SELECT * FROM (
                     SELECT seq, external_id, direction, kind, body, options, status, created_at,
                            CASE WHEN direction = 'out' THEN error END AS problem,
-                           staff_id IS NOT NULL AS staff,
+                           (SELECT name FROM staff s WHERE s.id = staff_id) AS staff,
                            coalesce(order_id = %(o)s, false) AS about_this_order,
                            EXISTS (SELECT 1 FROM message_media f
                                    WHERE f.message_id = messages.id) AS media
@@ -855,6 +926,29 @@ def create_app(settings: Settings | None = None, extract=None) -> FastAPI:
         order = d.ask_again(order_id)
         tell(d, later)
         return order
+
+    @app.put("/api/staff/orders/{order_id}/extras")
+    def extras(order_id: OrderId, body: Extras, d: DeskDep, user: Staff):
+        with d.pool.connection() as conn:
+            return orders.set_extras(conn, order_id, user.id, body.version, body.discount_paise,
+                                     body.delivery_paise)
+
+    @app.post("/api/staff/orders/{order_id}/offer/draft")
+    def draft_offer(order_id: OrderId, body: Offer, d: DeskDep):
+        """What would be sent. Nothing is saved."""
+        with d.pool.connection() as conn:
+            return offers.draft(conn, orders.get_order(conn, order_id), body.changes(), body.note)
+
+    @app.post("/api/staff/orders/{order_id}/offer")
+    def send_offer(order_id: OrderId, body: Offer, d: DeskDep, user: Staff,
+                   later: BackgroundTasks):
+        order = d.offer(order_id, user.id, body.version, body.changes(), body.note)
+        tell(d, later)
+        return order
+
+    @app.post("/api/staff/orders/{order_id}/offer/answer")
+    def answer_offer(order_id: OrderId, body: OfferAnswer, d: DeskDep, user: Staff):
+        return d.answer_offer(order_id, user.id, body.answer)
 
     @app.post("/api/staff/orders/{order_id}/take-over")
     def take_over(order_id: OrderId, body: Decision, d: DeskDep, user: Staff):

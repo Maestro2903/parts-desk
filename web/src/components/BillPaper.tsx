@@ -92,6 +92,8 @@ export function BillPaper({ bill, status }: { bill: BillData; status?: string })
                   {rupees(line.price_paise)} each
                   {line.hsn && `, HSN ${line.hsn}`}
                   {line.rate !== undefined && `, GST ${line.rate}%`}
+                  {Boolean(line.discount_paise) &&
+                    `, less ${rupees(line.discount_paise!)} discount`}
                 </span>
               </td>
               <td className="px-3 text-right whitespace-nowrap">

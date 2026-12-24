@@ -9,7 +9,7 @@ export type ChatMessage = {
   created_at: string;
   order_id: string | null;
   /** Written by a person at the shop, not the agent. */
-  staff: boolean;
+  staff: string | null;
   /** There is a voice note or photo to open. */
   media: boolean;
 };
@@ -35,6 +35,8 @@ export type Slip = {
   bill_no: string | null;
   handed_over: boolean;
   ready: boolean;
+  discount_paise: number;
+  delivery_paise: number;
 };
 
 export type PayState = "unpaid" | "paid" | "refund_due" | "refunding" | "refunded";
@@ -84,7 +86,9 @@ export type BillData = {
     qty: number;
     unit: string;
     price_paise: number;
+    /** After the discount. */
     total_paise: number;
+    discount_paise?: number;
     hsn: string;
     rate?: number;
   }[];
@@ -103,6 +107,8 @@ export type PayPage = {
   total_paise: number;
   shop: { name: string; phone: string; logo: string | null };
   lines: { name: string; qty: number; total_paise: number }[];
+  discount_paise: number;
+  delivery_paise: number;
   online: boolean;
   test: boolean;
   upi: string | null;
@@ -198,6 +204,9 @@ export type QueueOrder = {
   reply_waiting: boolean;
   news: News | null;
   payable: boolean;
+  delivery: boolean;
+  /** Set while an order waits for approval and stock matters. */
+  stock: "short" | "asked" | "waiting" | "back" | null;
   ready: boolean;
   handed_over: boolean;
   unpaid: boolean;
@@ -256,6 +265,16 @@ export type ShopOrder = {
   payments: Payment[];
   bill_no: string | null;
   credit_no: string | null;
+  /** What the customer was offered instead, until they answer or the stock comes. */
+  offer: {
+    status: "open" | "waiting";
+    body: string;
+    lines: OfferDraft["lines"];
+    total_paise: number;
+    created_at: string;
+  } | null;
+  discount_paise: number;
+  delivery_paise: number;
   ready_at: string | null;
   handed_over_at: string | null;
   news: News | null;
@@ -269,6 +288,10 @@ export type OrderEvent = {
     | "submitted"
     | "flagged"
     | "edited"
+    | "offered"
+    | "offer_yes"
+    | "offer_wait"
+    | "offer_stopped"
     | "approved"
     | "rejected"
     | "cancelled"
@@ -285,6 +308,16 @@ export type OrderEvent = {
   created_at: string;
   after: { reason?: string; total_paise?: number } | null;
 };
+/** A quantity of 0 drops the line. */
+export type OfferLine = { line_id: string; part_id: string; qty: number };
+export type OfferDraft = {
+  lines: (OfferLine & { name: string; instead_of: string | null; asked: number })[];
+  total_paise: number;
+  options: string[];
+  body: string;
+};
+export type Person = { id: string; name: string; active: boolean; last_seen: string | null };
+export type NewPassword = { name: string; password: string };
 export type Range = 7 | 14 | 30;
 export type Summary = {
   totals: {
@@ -618,6 +651,29 @@ export const takeOver = (order: ShopOrder) =>
   });
 export const saveLines = (order: ShopOrder, lines: LineEdit[]) =>
   shop<ShopOrder>(`orders/${order.id}/lines`, "PUT", { version: order.version, lines });
+export const saveExtras = (order: ShopOrder, discount_paise: number, delivery_paise: number) =>
+  shop<ShopOrder>(`orders/${order.id}/extras`, "PUT", {
+    version: order.version,
+    discount_paise,
+    delivery_paise,
+  });
+export const draftOffer = (order: ShopOrder, lines: OfferLine[], note: string) =>
+  shop<OfferDraft>(`orders/${order.id}/offer/draft`, "POST", {
+    version: order.version,
+    lines,
+    note,
+  });
+export const sendOffer = (order: ShopOrder, lines: OfferLine[], note: string) =>
+  shop<ShopOrder>(`orders/${order.id}/offer`, "POST", { version: order.version, lines, note });
+/** What staff heard on the phone, or stop waiting for an answer. */
+export const answerOffer = (order: ShopOrder, answer: "yes" | "wait" | "stop") =>
+  shop<ShopOrder>(`orders/${order.id}/offer/answer`, "POST", { answer });
+export const loadMe = () => shop<{ name: string; owner: boolean }>("me");
+export const loadTeam = () => shop<{ people: Person[] }>("team").then((found) => found.people);
+export const addPerson = (name: string) => shop<NewPassword>("team", "POST", { name });
+/** Turn someone on or off, or give them a new password when `active` is left out. */
+export const changePerson = (id: string, active?: boolean) =>
+  shop<NewPassword>(`team/${id}`, "POST", { active });
 export const approveOrder = (order: ShopOrder) =>
   shop<ShopOrder>(`orders/${order.id}/approve`, "POST", { version: order.version });
 export const declineOrder = (order: ShopOrder, reason: string) =>

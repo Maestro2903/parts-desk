@@ -85,6 +85,48 @@ T = {
         "ta": "ஆர்டர் #{no}-க்கு {total} கிடைத்தது. நன்றி.",
         "hi": "ऑर्डर #{no} के लिए {total} मिल गए। धन्यवाद।"},
     "bill": {"en": "Your bill: {link}", "ta": "உங்கள் பில்: {link}", "hi": "आपका बिल: {link}"},
+    "discount": {"en": "Discount: -{total}", "ta": "தள்ளுபடி: -{total}", "hi": "छूट: -{total}"},
+    "delivery": {"en": "Delivery: {total}", "ta": "டெலிவரி: {total}", "hi": "डिलीवरी: {total}"},
+    "on_way": {
+        "en": "Your parts for order #{no} are on the way.",
+        "ta": "ஆர்டர் #{no} பாகங்கள் வந்துகொண்டிருக்கின்றன.",
+        "hi": "ऑर्डर #{no} के पार्ट रास्ते में हैं।"},
+    "offer_short": {
+        "en": "Order #{no}: we don't have everything right now.",
+        "ta": "ஆர்டர் #{no}: இப்போது எல்லாம் ஸ்டாக்கில் இல்லை.",
+        "hi": "ऑर्डर #{no}: अभी सब कुछ स्टॉक में नहीं है।"},
+    "offer_less": {
+        "en": "{name}: you asked for {asked}, we have {qty}.",
+        "ta": "{name}: நீங்கள் கேட்டது {asked}, இருப்பது {qty}.",
+        "hi": "{name}: आपने {asked} माँगे, अभी {qty} हैं।"},
+    "offer_none": {
+        "en": "{name}: out of stock.", "ta": "{name}: ஸ்டாக் இல்லை.",
+        "hi": "{name}: स्टॉक में नहीं है।"},
+    "offer_swap": {
+        "en": "{old}: not enough. We can give {new} instead.",
+        "ta": "{old}: போதுமான ஸ்டாக் இல்லை. பதிலாக {new} தரலாம்.",
+        "hi": "{old}: स्टॉक कम है। उसकी जगह {new} दे सकते हैं।"},
+    "offer_have": {
+        "en": "We can give you:", "ta": "நாங்கள் தரக்கூடியது:", "hi": "हम यह दे सकते हैं:"},
+    "offer_ok": {"en": "Is this okay?", "ta": "இது சரியா?", "hi": "क्या यह ठीक है?"},
+    "offer_ask_wait": {
+        "en": "Do you want to wait until it is back?",
+        "ta": "மீண்டும் வரும் வரை காத்திருக்கிறீர்களா?",
+        "hi": "क्या आप स्टॉक आने तक रुकेंगे?"},
+    # At most 24 letters, which is WhatsApp's limit for a choice. The number says which order.
+    "offer_yes": {"en": "Yes, change #{no}", "ta": "சரி, #{no} மாற்றுங்கள்",
+                  "hi": "हाँ, #{no} बदल दें"},
+    "offer_wait": {"en": "I'll wait, #{no}", "ta": "காத்திருக்கிறேன் #{no}",
+                   "hi": "मैं रुकूँगा, #{no}"},
+    "offer_cancel": {"en": "Cancel #{no}", "ta": "#{no} ரத்து செய்க", "hi": "#{no} रद्द करें"},
+    "offer_waiting": {
+        "en": "OK. Order #{no} will wait. The shop will write when the parts are here.",
+        "ta": "சரி. ஆர்டர் #{no} காத்திருக்கும். பாகங்கள் வந்ததும் கடையில் சொல்வார்கள்.",
+        "hi": "ठीक है। ऑर्डर #{no} रुका रहेगा। पार्ट आने पर दुकान बताएगी।"},
+    "offer_closed": {
+        "en": "That question about order #{no} is already closed. Write here if you need a change.",
+        "ta": "ஆர்டர் #{no} பற்றிய அந்தக் கேள்வி முடிந்துவிட்டது. மாற்றம் வேண்டுமென்றால் எழுதுங்கள்.",
+        "hi": "ऑर्डर #{no} का वह सवाल बंद हो चुका है। बदलाव चाहिए तो यहाँ लिखिए।"},
     "ready": {
         "en": "Your parts for order #{no} are ready to collect.",
         "ta": "ஆர்டர் #{no} பாகங்கள் தயார். வந்து வாங்கிக்கொள்ளலாம்.",
@@ -169,4 +211,6 @@ def order_confirmed(order: dict, language: str, link: str | None = None) -> str:
     pay = [say("pay", language, total=total, link=link)] if link else []
     return "\n".join([say("confirmed", language, no=order["order_no"]),
                       order_lines(order, language),
+                      *(say(key, language, total=rupees(order[f"{key}_paise"]))
+                        for key in ("discount", "delivery") if order[f"{key}_paise"]),
                       say("total", language, total=total), *pay])

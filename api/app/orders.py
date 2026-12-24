@@ -60,8 +60,9 @@ def reprice(conn: Connection, order_id) -> int:
         "UPDATE order_lines SET unit_price_paise = NULL, stock_ok = NULL "
         "WHERE order_id = %s AND part_id IS NULL", (order_id,))
     return conn.execute("""
-        UPDATE orders SET updated_at = now(), total_paise = (
+        UPDATE orders SET updated_at = now(), total_paise = delivery_paise + greatest(0, (
             SELECT coalesce(sum(line_total_paise), 0) FROM order_lines WHERE order_id = %s)
+            - discount_paise)
         WHERE id = %s RETURNING total_paise""", (order_id, order_id)).fetchone()["total_paise"]
 
 
@@ -103,8 +104,14 @@ def get_lines(conn: Connection, order_id) -> list[dict]:
     return conn.execute("""
         SELECT l.id::text, l.position, l.raw_text, l.vehicle, l.part_id::text, p.sku,
                p.name AS part_name, p.unit, p.stock_qty, l.qty, l.unit_price_paise,
-               l.line_total_paise, l.match_method, l.match_score, l.candidates, l.stock_ok
-        FROM order_lines l LEFT JOIN parts p ON p.id = l.part_id
+               l.line_total_paise, l.match_method, l.match_score, l.candidates,
+               -- Stock moves while an order waits, so look again until it is settled.
+               CASE WHEN l.part_id IS NOT NULL AND o.status IN ('collecting', 'awaiting_approval')
+                    THEN p.active AND l.qty IS NOT NULL AND p.stock_qty >= (
+                        SELECT coalesce(sum(x.qty), 0) FROM order_lines x
+                        WHERE x.order_id = l.order_id AND x.part_id = l.part_id)
+                    ELSE l.stock_ok END AS stock_ok
+        FROM order_lines l JOIN orders o ON o.id = l.order_id LEFT JOIN parts p ON p.id = l.part_id
         WHERE l.order_id = %s ORDER BY l.position""", (order_id,)).fetchall()
 
 
@@ -114,6 +121,7 @@ def get_order(conn: Connection, order_id) -> dict | None:
         SELECT o.id::text, o.order_no, o.customer_id::text, c.name AS customer_name, c.channel,
                {PHONE} AS customer_phone, c.language, o.status, o.needs_person,
                o.person_reasons, o.total_paise, o.version,
+               o.discount_paise, o.delivery_paise,
                -- WhatsApp only lets a shop write within a day of the customer's last message.
                c.channel = 'web' OR EXISTS (
                    SELECT 1 FROM messages m WHERE m.customer_id = c.id AND m.direction = 'in'
@@ -122,7 +130,10 @@ def get_order(conn: Connection, order_id) -> dict | None:
                o.handed_over_at,
                o.news, c.bill_to,
                (SELECT question FROM clarifications q WHERE q.order_id = o.id
-                AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question
+                AND q.answer_message_id IS NULL AND o.status = 'collecting') AS question,
+               (SELECT to_jsonb(f) FROM (
+                    SELECT status, body, lines, total_paise, created_at FROM offers
+                    WHERE order_id = o.id AND status IN ('open', 'waiting')) f) AS offer
         FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = %s""",  # noqa: S608
         (order_id,)).fetchone()
     if not order:
@@ -130,6 +141,12 @@ def get_order(conn: Connection, order_id) -> dict | None:
     notes = [r for r in order["person_reasons"] if not r.startswith(LINE_REASONS)]
     return {**order, "notes": notes, "lines": get_lines(conn, order_id),
             **money(conn, order)}
+
+
+# Some line asks for more than the shelf has. `o` is the order.
+SHORT = """EXISTS (
+    SELECT 1 FROM order_lines l JOIN parts p ON p.id = l.part_id WHERE l.order_id = o.id
+    GROUP BY p.id HAVING sum(l.qty) > CASE WHEN p.active THEN p.stock_qty ELSE 0 END)"""
 
 
 # Approved, and no money kept for it yet. `o` is the order.
@@ -169,6 +186,23 @@ def snapshot(conn: Connection, order_id) -> dict:
     return {"status": order["status"], "total_paise": order["total_paise"],
             "lines": [{"sku": x["sku"], "qty": x["qty"], "unit_price_paise": x["unit_price_paise"]}
                       for x in order["lines"]]}
+
+
+def close_offers(conn: Connection, order_id, *status: str) -> None:
+    """The order moved on, so a late answer to an old offer must not change it."""
+    conn.execute("UPDATE offers SET status = 'closed' WHERE order_id = %s AND status = ANY(%s)",
+                 (order_id, list(status or ("open", "waiting"))))
+
+
+def recheck(conn: Connection, order_id, more: list[str] | None = None) -> None:
+    """Work out again what staff should look at, after the lines changed."""
+    kept = [r for r in conn.execute("SELECT person_reasons FROM orders WHERE id = %s",
+                                    (order_id,)).fetchone()["person_reasons"]
+            if not r.startswith(LINE_REASONS)]
+    reasons = [*kept, *(more or []), *line_reasons(get_lines(conn, order_id))]
+    conn.execute("""
+        UPDATE orders SET version = version + 1, needs_person = %s, person_reasons = %s,
+               updated_at = now() WHERE id = %s""", (bool(reasons), reasons, order_id))
 
 
 def _lock_for_staff(conn: Connection, order_id, version: int,
@@ -212,8 +246,10 @@ def approve(conn: Connection, order_id, staff_id, version: int) -> dict:
     if total != order["total_paise"]:
         raise OrderError("A price changed since this draft. Check the new total, then approve.",
                          "price_changed")
+    _check_discount(order["discount_paise"], lines)
     if any(not x["stock_ok"] for x in get_lines(conn, order_id)):
         raise OrderError("There isn't enough stock for this order.", "stock")
+    close_offers(conn, order_id)
     _move_stock(conn, order_id, staff_id, -1, "sold")
     conn.execute("""
         UPDATE orders SET status = 'confirmed', payable = true, approved_by = %s,
@@ -275,6 +311,7 @@ def withdraw(conn: Connection, order_id, customer_id) -> dict:
         return undo(conn, order_id, None, "customer", "Cancelled by the customer")
     if order["status"] not in ("collecting", "awaiting_approval"):
         raise OrderError("This order is already closed.")
+    close_offers(conn, order_id)
     before = snapshot(conn, order_id)
     conn.execute("""
         UPDATE orders SET status = 'cancelled', needs_person = false,
@@ -287,6 +324,7 @@ def withdraw(conn: Connection, order_id, customer_id) -> dict:
 
 def reject(conn: Connection, order_id, staff_id, version: int, reason: str) -> dict:
     _lock_for_staff(conn, order_id, version, "awaiting_approval", "collecting")
+    close_offers(conn, order_id)
     before = snapshot(conn, order_id)
     conn.execute("""
         UPDATE orders SET status = 'rejected', person_reasons = ARRAY[%s::text],
@@ -295,12 +333,32 @@ def reject(conn: Connection, order_id, staff_id, version: int, reason: str) -> d
     return get_order(conn, order_id)
 
 
+def _check_discount(discount: int, lines: list[dict]) -> None:
+    parts = sum(x["line_total_paise"] or 0 for x in lines)
+    if discount and discount > parts - 100:
+        raise OrderError("The discount is more than the parts cost. Make it smaller.")
+
+
+def set_extras(conn: Connection, order_id, staff_id, version: int, discount: int,
+               delivery: int) -> dict:
+    """Take something off the parts, or charge for delivery."""
+    _lock_for_staff(conn, order_id, version)
+    _check_discount(discount, get_lines(conn, order_id))
+    before = snapshot(conn, order_id)
+    conn.execute("UPDATE orders SET discount_paise = %s, delivery_paise = %s, "
+                 "version = version + 1 WHERE id = %s", (discount, delivery, order_id))
+    close_offers(conn, order_id, "open")
+    reprice(conn, order_id)
+    log_event(conn, order_id, f"staff:{staff_id}", "edited", before, snapshot(conn, order_id))
+    return get_order(conn, order_id)
+
+
 def edit(conn: Connection, order_id, staff_id, version: int, lines: list[dict]) -> dict:
     """Replace the lines. Staff choose parts and quantities; prices still come from the table.
 
     A line may be saved unfinished, with no part or no quantity. It just can't be approved yet.
     """
-    order = _lock_for_staff(conn, order_id, version)
+    _lock_for_staff(conn, order_id, version)
     before = snapshot(conn, order_id)
     old = {x["id"]: x for x in get_lines(conn, order_id)}
     conn.execute("DELETE FROM order_lines WHERE order_id = %s", (order_id,))
@@ -324,10 +382,7 @@ def edit(conn: Connection, order_id, staff_id, version: int, lines: list[dict]) 
              source["match_method"] if same else "staff", source["match_score"] if same else 1,
              Jsonb(source.get("candidates", []))))
     reprice(conn, order_id)
-    kept = [r for r in order["person_reasons"] if not r.startswith(LINE_REASONS)]
-    reasons = [*kept, *line_reasons(get_lines(conn, order_id))]
-    conn.execute("""
-        UPDATE orders SET version = version + 1, needs_person = %s, person_reasons = %s
-        WHERE id = %s""", (bool(reasons), reasons, order_id))
+    recheck(conn, order_id)
+    close_offers(conn, order_id)
     log_event(conn, order_id, f"staff:{staff_id}", "edited", before, snapshot(conn, order_id))
     return get_order(conn, order_id)

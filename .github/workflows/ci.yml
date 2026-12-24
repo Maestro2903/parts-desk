@@ -19,6 +19,8 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run pytest
+      - run: npm install -g postman-cli@1.104.0
+      - run: uv run python -m tests.postman.run
   image:
     runs-on: ubuntu-latest
     steps:

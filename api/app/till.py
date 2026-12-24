@@ -58,6 +58,8 @@ class Till:
             "shop": {"name": shop["name"], "phone": shop["phone"], "logo": shop["logo"]},
             "lines": [{"name": x["part_name"], "qty": x["qty"],
                        "total_paise": x["line_total_paise"]} for x in order["lines"]],
+            "discount_paise": order["discount_paise"],
+            "delivery_paise": order["delivery_paise"],
             "online": unpaid and self.razorpay.ready, "test": self.razorpay.test,
             "upi": upi, "upi_id": shop["upi_id"] if upi else None,
             "says_paid": order["news"] == "says_paid",
@@ -269,9 +271,12 @@ class Till:
                          "version = version + 1 WHERE id = %s", (order_id,))
             orders.log_event(conn, order_id, f"staff:{staff_id}", "ready")
             now = orders.get_order(conn, order_id)
-            address = billing.profile(conn)["address"]
-            self.tell(conn, now, f"ready:{order_id}", "\n".join(filter(None, [
-                say("ready", now["language"], no=now["order_no"]), address])))
+            if now["delivery_paise"]:
+                text = say("on_way", now["language"], no=now["order_no"])
+            else:
+                text = "\n".join(filter(None, [say("ready", now["language"], no=now["order_no"]),
+                                               billing.profile(conn)["address"]]))
+            self.tell(conn, now, f"ready:{order_id}", text)
 
     def hand_over(self, order_id, staff_id) -> None:
         """The parts leave the shop, so the bill must exist by now, paid or not."""

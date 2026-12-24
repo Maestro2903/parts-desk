@@ -268,7 +268,8 @@ def test_a_customer_cannot_reach_anything_on_the_shop_side(client, chat, order_o
     assert len(routes) > 20
     for route in routes:
         path = route.path.format(seq=1, order_id=order["id"], part_id=part, name_id=1,
-                                 customer_id=order["customer_id"], kind="bill", month="2026-12")
+                                 customer_id=order["customer_id"], kind="bill", month="2026-12",
+                                 person_id=part)
         for method in route.methods:
             r = client.request(method, path, headers=chat.headers, json={})
             assert r.status_code == 401, (method, path, r.status_code)
@@ -413,7 +414,8 @@ def test_sample_orders_are_added_once_and_leave_stock_alone(database_url, client
         assert add_samples(conn) == 84 and add_samples(conn) == 0
         assert conn.execute(stock).fetchone() == before
         wrong = conn.execute("""SELECT count(*) AS n FROM orders o WHERE total_paise <> (
-            SELECT sum(line_total_paise) FROM order_lines WHERE order_id = o.id)
+            SELECT sum(line_total_paise) - o.discount_paise + o.delivery_paise
+            FROM order_lines WHERE order_id = o.id)
             AND o.status = 'confirmed'""").fetchone()
         assert wrong["n"] == 0
         conn.rollback()

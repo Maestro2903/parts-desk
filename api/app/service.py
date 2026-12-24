@@ -11,14 +11,14 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from . import media, orders, photos
+from . import media, offers, orders, photos
 from .alerts import Watch
 from .config import Settings
 from .extract import Extractor, Usage, rule_extract
 from .graph import GRAPH, Context
 from .matching import Embedder
 from .pay import Razorpay
-from .replies import order_confirmed, say
+from .replies import order_confirmed, order_sent, say
 from .shop import PartError
 from .text import normalise
 from .till import Till
@@ -228,6 +228,9 @@ class Desk:
                 return {"reply": say("withdrawn" if done else "cancel_asked",
                                      customer["language"], no=order["order_no"]),
                         "order_id": order["id"], "lines_read": False}
+        answered = self._to_offer(conn, message, customer)
+        if answered:
+            return answered
         # Only the first message after staff wrote is an answer. Later ones are new requests.
         asked = conn.execute("""
             SELECT o.id, o.status FROM messages m JOIN orders o ON o.id = m.order_id
@@ -251,6 +254,49 @@ class Desk:
             orders.flag(conn, asked["id"], f'Customer replied: "{message["body"][:200]}"')
         return {"reply": say("passed_on", customer["language"]), "order_id": asked["id"],
                 "lines_read": False}
+
+    def _to_offer(self, conn: Connection, message: dict, customer: dict) -> dict | None:
+        """An answer to what staff offered when stock was short. None if it isn't one."""
+        language, tap = customer["language"], offers.tapped(message["body"])
+        if tap:
+            answer, number = tap
+            order = conn.execute("""
+                SELECT o.id, o.order_no, f.id AS offer FROM orders o
+                LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'open'
+                WHERE o.order_no = %s AND o.customer_id = %s
+                  AND EXISTS (SELECT 1 FROM offers WHERE order_id = o.id)""",
+                (number, customer["id"])).fetchone()
+            if not order:
+                return None
+        else:
+            # Typed words count only while the offer is the last thing they read.
+            order = conn.execute("""
+                SELECT o.id, o.order_no, f.id AS offer, f.options FROM (
+                    SELECT order_id, kind, direction FROM messages
+                    WHERE customer_id = %s AND seq < %s AND status <> 'failed'
+                    ORDER BY seq DESC LIMIT 1) m
+                JOIN orders o ON o.id = m.order_id
+                JOIN offers f ON f.order_id = o.id AND f.status = 'open'
+                WHERE m.kind = 'question' AND m.direction = 'out'""",
+                (customer["id"], message["seq"])).fetchone()
+            answer = order and offers.understood(message["body"], order["options"])
+            if not answer:
+                return None
+        conn.execute("UPDATE messages SET order_id = %s WHERE id = %s",
+                     (order["id"], message["id"]))
+        reply, done = "offer_closed", False
+        if order["offer"] and answer == "cancel":
+            done = self._withdraw(conn, order["id"], customer["id"])
+            reply = "withdrawn" if done else "cancel_asked"
+        elif order["offer"]:
+            done = offers.settle(conn, order["id"], answer, "customer")
+            if done:
+                conn.execute("UPDATE orders SET reply_waiting = true WHERE id = %s",
+                             (order["id"],))
+                reply = "offer_waiting"
+        text = (order_sent(orders.get_order(conn, order["id"]), language)
+                if done and answer == "yes" else say(reply, language, no=order["order_no"]))
+        return {"reply": text, "order_id": order["id"], "lines_read": False}
 
     def _open(self, conn: Connection, message: dict) -> str | None:
         """Turn a voice note or photo into the message's text. Returns the reply if it can't."""
@@ -436,11 +482,13 @@ class Desk:
         with self.pool.connection() as conn:
             conn.execute("SELECT 1 FROM orders WHERE id = %s FOR UPDATE", (order_id,))
             order = orders.get_order(conn, order_id)
+            offered = order["offer"] and order["offer"]["status"] == "open"
             asked = conn.execute("""
-                SELECT body, options, created_at > now() - interval '5 minutes' AS just_now
+                SELECT body, options, staff_id,
+                       created_at > now() - interval '5 minutes' AS just_now
                 FROM messages WHERE order_id = %s AND direction = 'out' AND kind = 'question'
                 ORDER BY seq DESC LIMIT 1""", (order_id,)).fetchone()
-            if order["status"] != "collecting" or not asked:
+            if not (order["status"] == "collecting" or offered) or not asked:
                 raise orders.OrderError("The customer has already answered.", "stale")
             self._may_write(order)
             if asked["just_now"]:
@@ -448,8 +496,36 @@ class Desk:
             customer = conn.execute("SELECT * FROM customers WHERE id = %s",
                                     (order["customer_id"],)).fetchone()
             self._send(conn, customer, f"again:{uuid4()}", "question", asked["body"], order["id"],
-                       asked["options"])
+                       asked["options"], asked["staff_id"])
             return order
+
+    def offer(self, order_id, staff_id, version: int, changes: list[dict], note: str) -> dict:
+        """Ask the customer if what the shop has is okay."""
+        self.watch.active()
+        with self.pool.connection() as conn:
+            if orders.lock(conn, order_id)["version"] != version:
+                raise orders.OrderError(
+                    "This order changed since you opened it. Check it again.", "stale")
+            order = orders.get_order(conn, order_id)
+            self._may_write(order)
+            made = offers.send(conn, order, staff_id, changes, note)
+            customer = conn.execute("SELECT * FROM customers WHERE id = %s",
+                                    (order["customer_id"],)).fetchone()
+            self._send(conn, customer, f"offer:{uuid4()}", "question", made["body"], order["id"],
+                       made["options"], staff_id)
+            return orders.get_order(conn, order_id)
+
+    def answer_offer(self, order_id, staff_id, answer: str) -> dict:
+        """Staff heard the answer on the phone, or stop asking."""
+        with self.pool.connection() as conn:
+            orders.lock(conn, order_id)
+            if answer == "stop":
+                orders.close_offers(conn, order_id)
+                conn.execute("UPDATE orders SET version = version + 1 WHERE id = %s", (order_id,))
+                orders.log_event(conn, order_id, f"staff:{staff_id}", "offer_stopped")
+            elif not offers.settle(conn, order_id, answer, f"staff:{staff_id}"):
+                raise orders.OrderError("The customer has already answered.", "stale")
+            return orders.get_order(conn, order_id)
 
     def withdraw(self, customer: dict, order_no: int) -> None:
         with self.pool.connection() as conn:

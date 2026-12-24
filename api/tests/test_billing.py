@@ -9,7 +9,7 @@ from datetime import datetime
 import httpx
 import pytest
 
-from app import billing, orders
+from app import billing, orders, pdf
 from app.pay import Razorpay, upi_link
 from tests.conftest import STAFF, Chat
 
@@ -556,3 +556,65 @@ def test_the_accountants_list(client, chat, order_of, bank):
         assert float(rows[0][column]) == -float(rows[1][column]) > 0
     assert client.get(f"/api/staff/bills/{month}.csv").status_code == 401
     assert client.get("/api/staff/bills/2026-13.csv", headers=STAFF).status_code == 422
+
+
+# Discount and delivery
+
+@pytest.mark.parametrize("amount, over", [(100, [1, 1, 1]), (0, [5]), (999, [64000, 24500, 1]),
+                                          (7, [3, 0, 4])])
+def test_a_discount_is_shared_to_the_last_paisa(amount, over):
+    shares = billing.spread(amount, over)
+    assert sum(shares) == amount and all(s >= 0 for s in shares)
+    assert all(abs(s - amount * p / sum(over)) <= 1 for s, p in zip(shares, over, strict=True))
+
+
+def extras(client, order, discount, delivery, status=200):
+    r = client.put(f"/api/staff/orders/{order['id']}/extras", headers=STAFF, json={
+        "version": order["version"], "discount_paise": discount, "delivery_paise": delivery})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def with_lines(client, order, lines):
+    return client.put(f"/api/staff/orders/{order['id']}/lines", headers=STAFF, json={
+        "version": order["version"], "lines": lines}).json()
+
+
+def test_discount_and_delivery_reach_the_total_payment_and_bill(client, chat, order_of, bank):
+    client.put("/api/staff/billing", headers=STAFF,
+               json={**SHOP, "tax_mode": "regular", "gstin": GSTIN})
+    chat.send("activa horn 2, activa air filter 1")
+    draft = order_of(chat)[-1]
+    parts = draft["total_paise"]
+    assert "more than" in extras(client, draft, parts, 0, 409)["detail"]
+    extras(client, draft, -1, 0, 422)
+    draft = extras(client, draft, 3333, 5000)
+    owed = parts - 3333 + 5000
+    assert draft["total_paise"] == owed
+    draft = with_lines(client, draft, [  # changing the parts keeps both
+        {"line_id": x["id"], "part_id": x["part_id"], "qty": x["qty"]} for x in draft["lines"]])
+    assert draft["total_paise"] == owed
+    act(client, draft, "approve", {"version": draft["version"]})
+    assert "Discount: -₹33.33" in last(chat) and "Delivery: ₹50" in last(chat)
+    draft = order_of(chat)[-1]
+    assert pay_online(client, bank, draft)["amount"] == owed
+    bill = page(client, draft)["bill"]
+    assert bill["total_paise"] == sum(x["total_paise"] for x in bill["lines"]) == owed
+    assert sum(x["discount_paise"] for x in bill["lines"]) == 3333
+    assert bill["lines"][-1]["name"] == "Delivery" and bill["lines"][-1]["rate"] == 18
+    assert bill["taxable"] + bill["cgst"] + bill["sgst"] == owed
+    assert pdf.draw(bill, None).startswith(b"%PDF")
+    extras(client, order_of(chat)[-1], 0, 0, 409)  # approved, so it can't change
+    act(client, draft, "ready")
+    assert "on the way" in last(chat)
+
+
+def test_a_discount_that_became_too_large_stops_approval(client, chat, order_of, bank):
+    chat.send("activa horn 2")
+    draft = order_of(chat)[-1]
+    draft = extras(client, draft, draft["total_paise"] - 100, 0)
+    line = draft["lines"][0]
+    less = with_lines(client, draft, [
+        {"line_id": line["id"], "part_id": line["part_id"], "qty": 1}])
+    assert less["total_paise"] == 0
+    assert "discount" in act(client, less, "approve", {"version": less["version"]}, 409)["detail"]

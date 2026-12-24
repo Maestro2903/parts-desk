@@ -334,7 +334,8 @@ export default function Chat() {
                           ? message.body.split("\n")[0]
                           : message.body.split("\n\n").at(-1)!
                         : message.options.length
-                          ? message.body.split("\n")[0]
+                          ? // The choices are buttons here, so leave out their lines.
+                            message.body.split("\n").slice(0, -message.options.length).join("\n")
                           : message.body;
                       return (
                         <Fragment key={message.seq}>

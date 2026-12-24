@@ -8,6 +8,7 @@ import {
   Package,
   PanelLeft,
   ReceiptText,
+  UserRoundCog,
   Users,
   Wallet,
 } from "lucide-react";
@@ -28,6 +29,8 @@ import { rupees, type Part } from "@/lib/api";
 export function CommandMenu(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Shows the pages only the owner can open. */
+  owner: boolean;
   parts: Part[];
   onLeave: () => void;
   go: (href: string) => void;
@@ -43,7 +46,12 @@ export function CommandMenu(props: {
     { label: "Stock", icon: Package, href: "/shop/stock" },
     { label: "Payments", icon: Wallet, href: "/shop/payments" },
     { label: "Customers", icon: Users, href: "/shop/customers" },
-    { label: "Bill setup", icon: ReceiptText, href: "/shop/billing" },
+    ...(props.owner
+      ? [
+          { label: "Bill setup", icon: ReceiptText, href: "/shop/billing" },
+          { label: "Team", icon: UserRoundCog, href: "/shop/team" },
+        ]
+      : []),
     { label: "Alerts", icon: Bell, href: "/shop/alerts" },
     { label: "WhatsApp", icon: MessageCircle, href: "/shop/whatsapp" },
   ];

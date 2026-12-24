@@ -1,0 +1,3517 @@
+{
+  "info": {
+    "name": "Parts Desk API",
+    "description": "A day at the shop, from the first message to the refund. Run it with tests/postman/run.py, which starts a throwaway shop with a pretend Razorpay. Run the folders in order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Running and locked",
+      "item": [
+        {
+          "name": "The server is up",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/healthz"
+          }
+        },
+        {
+          "name": "The database answers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/ready"
+          }
+        },
+        {
+          "name": "Calls that skip the website are refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/api/ready"
+          }
+        },
+        {
+          "name": "Orders need a password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders"
+          }
+        },
+        {
+          "name": "A wrong password is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer not-the-password"
+              }
+            ],
+            "url": "{{base}}/api/staff/me"
+          }
+        },
+        {
+          "name": "A made-up chat is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "made-up"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages"
+          }
+        },
+        {
+          "name": "A forged payment is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": "forged"
+              }
+            ],
+            "url": "{{base}}/api/razorpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"payment_link.paid\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A forged WhatsApp message is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"is refused\", () => pm.expect(pm.response.code).to.be.within(401, 404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Hub-Signature-256",
+                "value": "sha256=forged"
+              }
+            ],
+            "url": "{{base}}/api/whatsapp",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entry\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Shop setup and team",
+      "item": [
+        {
+          "name": "Owner signs in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"is the owner\", () => { pm.expect(r.owner).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/me"
+          }
+        },
+        {
+          "name": "Save the bill details",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"makes GST bills\", () => { pm.expect(r.sample.title).to.eql(\"Tax Invoice\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/billing",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Spares\",\n  \"address\": \"1 Test Road\",\n  \"state\": \"33\",\n  \"tax_mode\": \"regular\",\n  \"gstin\": \"33AAPFU0939F1Z2\",\n  \"gst_rate\": 18,\n  \"hsn\": \"8714\",\n  \"prefix\": \"PD\",\n  \"upi_id\": \"test@upi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A mistyped GSTIN is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/billing",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Spares\",\n  \"state\": \"33\",\n  \"tax_mode\": \"regular\",\n  \"gstin\": \"33AAPFU0939F1Z9\",\n  \"gst_rate\": 18,\n  \"hsn\": \"8714\",\n  \"prefix\": \"PD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add Kumar to the team",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"kumar_password\", r.password);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/team",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Kumar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Kumar signs in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"by name, not as owner\", () => { pm.expect(r).to.eql({ name: \"Kumar\", owner: false }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/me"
+          }
+        },
+        {
+          "name": "Kumar can't open Bill setup",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/billing"
+          }
+        },
+        {
+          "name": "Kumar can't open Team",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/team"
+          }
+        },
+        {
+          "name": "The team list shows no passwords",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"kumar\", r.people.find((p) => p.name === \"Kumar\").id);",
+                  "pm.test(\"no passwords\", () => { pm.expect(pm.response.text()).to.not.include(\"password\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/team"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. An order with a discount and delivery",
+      "item": [
+        {
+          "name": "A customer opens the chat",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"session\", r.session);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/session"
+          }
+        },
+        {
+          "name": "Customer writes: activa horn 2",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one order is drafted\", () => { pm.expect(r.slip.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"order_no\", r.slip.order_no);",
+                  "pm.collectionVariables.set(\"orders_before\", Object.keys(r.orders).length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"activa horn 2\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff find it in To approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const found = r.orders.find((o) => o.order_no === pm.collectionVariables.get(\"order_no\"));",
+                  "pm.test(\"it is listed\", () => { pm.expect(found).to.be.an(\"object\"); });",
+                  "pm.collectionVariables.set(\"order\", found.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?search={{order_no}}"
+          }
+        },
+        {
+          "name": "Staff open it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the total is the sum of the lines\", () => { pm.expect(r.order.total_paise).to.eql(r.order.lines.reduce((s, x) => s + x.line_total_paise, 0)); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);",
+                  "pm.collectionVariables.set(\"total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"parts_total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"part\", r.order.lines[0].part_id);",
+                  "pm.collectionVariables.set(\"line\", r.order.lines[0].id);",
+                  "pm.collectionVariables.set(\"customer\", r.order.customer_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "The same message again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"makes no second order\", () => { pm.expect(Object.keys(r.orders).length).to.eql(pm.collectionVariables.get(\"orders_before\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"activa horn 2\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Stock before",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"stock_before\", r.part.stock_qty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{part}}"
+          }
+        },
+        {
+          "name": "A discount larger than the parts is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/extras",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}},\n  \"discount_paise\": {{total}},\n  \"delivery_paise\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Take off ₹50 and charge ₹80 for delivery",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the server works out the total\", () => { pm.expect(r.total_paise).to.eql(pm.collectionVariables.get(\"parts_total\") - 5000 + 8000); });",
+                  "pm.collectionVariables.set(\"version\", r.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/extras",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}},\n  \"discount_paise\": 5000,\n  \"delivery_paise\": 8000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "An old copy can't be approved",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve as Kumar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"it is confirmed\", () => { pm.expect(r.status).to.eql(\"confirmed\"); });",
+                  "pm.collectionVariables.set(\"version\", r.version);",
+                  "pm.collectionVariables.set(\"token\", r.token);",
+                  "pm.collectionVariables.set(\"total\", r.total_paise);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approving twice is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Stock after",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"stock_after\", r.part.stock_qty);",
+                  "pm.test(\"went down by 2\", () => { pm.expect(r.part.stock_qty).to.eql(pm.collectionVariables.get(\"stock_before\") - 2); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{part}}"
+          }
+        },
+        {
+          "name": "The history names Kumar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"approved by Kumar\", () => { pm.expect(r.events.find((e) => e.action === \"approved\").actor).to.eql(\"Kumar\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "The customer is told",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const last = r.messages[r.messages.length - 1].body;",
+                  "pm.test(\"with the discount, delivery and payment page\", () => { pm.expect(last).to.include(\"Discount: -₹50\"); pm.expect(last).to.include(\"Delivery: ₹80\"); pm.expect(last).to.include(\"/bill/\"); });",
+                  "pm.test(\"without staff names\", () => { pm.expect(pm.response.text()).to.not.include(\"Kumar\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Payment, bill and handover",
+      "item": [
+        {
+          "name": "The payment page",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"asks for the right amount\", () => { pm.expect(r.total_paise).to.eql(pm.collectionVariables.get(\"total\")); pm.expect(r.pay_state).to.eql(\"unpaid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}"
+          }
+        },
+        {
+          "name": "There is no bill yet",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}/bill.pdf"
+          }
+        },
+        {
+          "name": "Start paying",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"link\", r.url.split(\"/\").pop());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}/pay"
+          }
+        },
+        {
+          "name": "A payment signed with the wrong key is refused",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const v = (k) => pm.collectionVariables.get(k);",
+                  "const body = JSON.stringify({ event: \"payment_link.paid\", payload: {",
+                  "  payment_link: { entity: { id: v(\"link\"), status: \"paid\", amount: Number(v(\"total\")), amount_paid: Number(v(\"total\")) } },",
+                  "  payment: { entity: { id: \"pay_postman\" + v(\"order_no\") } } } });",
+                  "pm.collectionVariables.set(\"event\", body);",
+                  "pm.collectionVariables.set(\"signature\",",
+                  "  require(\"crypto-js\").HmacSHA256(body, pm.variables.get(\"razorpay_secret\")).toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": "0000"
+              }
+            ],
+            "url": "{{base}}/api/razorpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{{event}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "It is still unpaid",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"unpaid\", () => { pm.expect(r.pay_state).to.eql(\"unpaid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}"
+          }
+        },
+        {
+          "name": "Razorpay says it is paid",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const v = (k) => pm.collectionVariables.get(k);",
+                  "const body = JSON.stringify({ event: \"payment_link.paid\", payload: {",
+                  "  payment_link: { entity: { id: v(\"link\"), status: \"paid\", amount: Number(v(\"total\")), amount_paid: Number(v(\"total\")) } },",
+                  "  payment: { entity: { id: \"pay_postman\" + v(\"order_no\") } } } });",
+                  "pm.collectionVariables.set(\"event\", body);",
+                  "pm.collectionVariables.set(\"signature\",",
+                  "  require(\"crypto-js\").HmacSHA256(body, pm.variables.get(\"razorpay_secret\")).toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": "{{signature}}"
+              }
+            ],
+            "url": "{{base}}/api/razorpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{{event}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Razorpay says so again",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const v = (k) => pm.collectionVariables.get(k);",
+                  "const body = JSON.stringify({ event: \"payment_link.paid\", payload: {",
+                  "  payment_link: { entity: { id: v(\"link\"), status: \"paid\", amount: Number(v(\"total\")), amount_paid: Number(v(\"total\")) } },",
+                  "  payment: { entity: { id: \"pay_postman\" + v(\"order_no\") } } } });",
+                  "pm.collectionVariables.set(\"event\", body);",
+                  "pm.collectionVariables.set(\"signature\",",
+                  "  require(\"crypto-js\").HmacSHA256(body, pm.variables.get(\"razorpay_secret\")).toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": "{{signature}}"
+              }
+            ],
+            "url": "{{base}}/api/razorpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{{event}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The page shows the GST bill",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"paid\", () => { pm.expect(r.pay_state).to.eql(\"paid\"); });",
+                  "pm.test(\"the tax adds up to the total\", () => { pm.expect(r.bill.taxable + r.bill.cgst + r.bill.sgst).to.eql(pm.collectionVariables.get(\"total\")); });",
+                  "pm.test(\"delivery has its own line\", () => { pm.expect(r.bill.lines[r.bill.lines.length - 1].name).to.eql(\"Delivery\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}"
+          }
+        },
+        {
+          "name": "The bill opens as a PDF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"is a PDF\", () => { pm.expect(pm.response.headers.get(\"content-type\")).to.include(\"application/pdf\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}/bill.pdf"
+          }
+        },
+        {
+          "name": "The order was paid once",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one payment in the history\", () => { pm.expect(r.events.filter((e) => e.action === \"paid\").length).to.eql(1); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Send it out",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/ready",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The customer hears it is on the way",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"on the way\", () => { pm.expect(r.messages[r.messages.length - 1].body).to.include(\"on the way\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Cancelling after payment",
+      "item": [
+        {
+          "name": "Open it again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"version\", r.order.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Staff cancel it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"cancelled\", () => { pm.expect(r.status).to.eql(\"cancelled\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/cancel",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}},\n  \"reason\": \"Wrong part\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The parts are back",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"stock_after\", r.part.stock_qty);",
+                  "pm.test(\"same as before\", () => { pm.expect(r.part.stock_qty).to.eql(pm.collectionVariables.get(\"stock_before\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{part}}"
+          }
+        },
+        {
+          "name": "The credit note opens",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}/credit.pdf"
+          }
+        },
+        {
+          "name": "Razorpay says the refund arrived",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const v = (k) => pm.collectionVariables.get(k);",
+                  "const body = JSON.stringify({ event: \"refund.processed\", payload: { refund: { entity: {",
+                  "  id: \"rfnd_postman\", payment_id: \"pay_postman\" + v(\"order_no\"), amount: Number(v(\"total\")) } } } });",
+                  "pm.collectionVariables.set(\"event\", body);",
+                  "pm.collectionVariables.set(\"signature\",",
+                  "  require(\"crypto-js\").HmacSHA256(body, pm.variables.get(\"razorpay_secret\")).toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": "{{signature}}"
+              }
+            ],
+            "url": "{{base}}/api/razorpay",
+            "body": {
+              "mode": "raw",
+              "raw": "{{event}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The money is back",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"refunded\", () => { pm.expect(r.pay_state).to.eql(\"refunded\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/bill/{{token}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Cash, declining and customer cancelling",
+      "item": [
+        {
+          "name": "Customer writes: activa air filter 1",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one order is drafted\", () => { pm.expect(r.slip.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"order_no\", r.slip.order_no);",
+                  "pm.collectionVariables.set(\"orders_before\", Object.keys(r.orders).length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"activa air filter 1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff find it in To approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const found = r.orders.find((o) => o.order_no === pm.collectionVariables.get(\"order_no\"));",
+                  "pm.test(\"it is listed\", () => { pm.expect(found).to.be.an(\"object\"); });",
+                  "pm.collectionVariables.set(\"order\", found.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?search={{order_no}}"
+          }
+        },
+        {
+          "name": "Staff open it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the total is the sum of the lines\", () => { pm.expect(r.order.total_paise).to.eql(r.order.lines.reduce((s, x) => s + x.line_total_paise, 0)); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);",
+                  "pm.collectionVariables.set(\"total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"parts_total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"part\", r.order.lines[0].part_id);",
+                  "pm.collectionVariables.set(\"line\", r.order.lines[0].id);",
+                  "pm.collectionVariables.set(\"customer\", r.order.customer_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"it is confirmed\", () => { pm.expect(r.status).to.eql(\"confirmed\"); });",
+                  "pm.collectionVariables.set(\"version\", r.version);",
+                  "pm.collectionVariables.set(\"token\", r.token);",
+                  "pm.collectionVariables.set(\"total\", r.total_paise);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Take cash",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"paid\", () => { pm.expect(r.pay_state).to.eql(\"paid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/paid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"cash\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Hand it over",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"has a bill\", () => { pm.expect(r.bill_no).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/hand-over",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Customer writes: activa horn 1",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one order is drafted\", () => { pm.expect(r.slip.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"order_no\", r.slip.order_no);",
+                  "pm.collectionVariables.set(\"orders_before\", Object.keys(r.orders).length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"activa horn 1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff find it in To approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const found = r.orders.find((o) => o.order_no === pm.collectionVariables.get(\"order_no\"));",
+                  "pm.test(\"it is listed\", () => { pm.expect(found).to.be.an(\"object\"); });",
+                  "pm.collectionVariables.set(\"order\", found.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?search={{order_no}}"
+          }
+        },
+        {
+          "name": "Staff open it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the total is the sum of the lines\", () => { pm.expect(r.order.total_paise).to.eql(r.order.lines.reduce((s, x) => s + x.line_total_paise, 0)); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);",
+                  "pm.collectionVariables.set(\"total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"parts_total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"part\", r.order.lines[0].part_id);",
+                  "pm.collectionVariables.set(\"line\", r.order.lines[0].id);",
+                  "pm.collectionVariables.set(\"customer\", r.order.customer_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Decline it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"declined\", () => { pm.expect(r.status).to.eql(\"rejected\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/reject",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}},\n  \"reason\": \"Out of stock\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Customer writes: activa horn 1",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one order is drafted\", () => { pm.expect(r.slip.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"order_no\", r.slip.order_no);",
+                  "pm.collectionVariables.set(\"orders_before\", Object.keys(r.orders).length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"activa horn 1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff find it in To approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const found = r.orders.find((o) => o.order_no === pm.collectionVariables.get(\"order_no\"));",
+                  "pm.test(\"it is listed\", () => { pm.expect(found).to.be.an(\"object\"); });",
+                  "pm.collectionVariables.set(\"order\", found.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?search={{order_no}}"
+          }
+        },
+        {
+          "name": "Staff open it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the total is the sum of the lines\", () => { pm.expect(r.order.total_paise).to.eql(r.order.lines.reduce((s, x) => s + x.line_total_paise, 0)); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);",
+                  "pm.collectionVariables.set(\"total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"parts_total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"part\", r.order.lines[0].part_id);",
+                  "pm.collectionVariables.set(\"line\", r.order.lines[0].id);",
+                  "pm.collectionVariables.set(\"customer\", r.order.customer_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "The customer cancels",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"cancelled\", () => { pm.expect(r.slip.status).to.eql(\"cancelled\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/orders/{{order_no}}/cancel",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. When stock is short",
+      "item": [
+        {
+          "name": "Customer writes: splendor clutch cable 3",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one order is drafted\", () => { pm.expect(r.slip.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"order_no\", r.slip.order_no);",
+                  "pm.collectionVariables.set(\"orders_before\", Object.keys(r.orders).length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"splendor clutch cable 3\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff find it in To approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const found = r.orders.find((o) => o.order_no === pm.collectionVariables.get(\"order_no\"));",
+                  "pm.test(\"it is listed\", () => { pm.expect(found).to.be.an(\"object\"); });",
+                  "pm.collectionVariables.set(\"order\", found.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?search={{order_no}}"
+          }
+        },
+        {
+          "name": "Staff open it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the total is the sum of the lines\", () => { pm.expect(r.order.total_paise).to.eql(r.order.lines.reduce((s, x) => s + x.line_total_paise, 0)); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);",
+                  "pm.collectionVariables.set(\"total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"parts_total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"part\", r.order.lines[0].part_id);",
+                  "pm.collectionVariables.set(\"line\", r.order.lines[0].id);",
+                  "pm.collectionVariables.set(\"customer\", r.order.customer_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Only 1 is left on the shelf",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{part}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"stock_qty\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approving is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "See the drafted message",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"offers the 1 that is left\", () => { pm.expect(r.lines[0].qty).to.eql(1); pm.expect(r.body).to.include(\"we have 1\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/offer/draft",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Offering more than there is is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/offer/draft",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"version\": {{version}}, \"lines\": [{\"line_id\": \"{{line}}\", \"part_id\": \"{{part}}\", \"qty\": 2}]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Send it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"waits for an answer\", () => { pm.expect(r.offer.status).to.eql(\"open\"); });",
+                  "pm.collectionVariables.set(\"agreed\", r.offer.total_paise);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/offer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}},\n  \"note\": \"More will come on Monday.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sending twice is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/offer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The customer sees three choices",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const last = r.messages[r.messages.length - 1];",
+                  "pm.test(\"three choices\", () => { pm.expect(last.options.length).to.eql(3); });",
+                  "pm.collectionVariables.set(\"yes\", last.options[0]);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages"
+          }
+        },
+        {
+          "name": "The customer says yes",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"{{yes}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The draft changed and still needs approval",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"1 piece at the agreed total\", () => { pm.expect(r.order.lines[0].qty).to.eql(1); pm.expect(r.order.total_paise).to.eql(pm.collectionVariables.get(\"agreed\")); pm.expect(r.order.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Tapping yes again changes nothing",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"says it is closed\", () => { pm.expect(r.messages[r.messages.length - 1].body).to.include(\"already closed\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"{{yes}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"it is confirmed\", () => { pm.expect(r.status).to.eql(\"confirmed\"); });",
+                  "pm.collectionVariables.set(\"version\", r.version);",
+                  "pm.collectionVariables.set(\"token\", r.token);",
+                  "pm.collectionVariables.set(\"total\", r.total_paise);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/approve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Customer writes: splendor clutch cable 2",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"one order is drafted\", () => { pm.expect(r.slip.status).to.eql(\"awaiting_approval\"); });",
+                  "pm.collectionVariables.set(\"order_no\", r.slip.order_no);",
+                  "pm.collectionVariables.set(\"orders_before\", Object.keys(r.orders).length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"splendor clutch cable 2\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff find it in To approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "const found = r.orders.find((o) => o.order_no === pm.collectionVariables.get(\"order_no\"));",
+                  "pm.test(\"it is listed\", () => { pm.expect(found).to.be.an(\"object\"); });",
+                  "pm.collectionVariables.set(\"order\", found.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?search={{order_no}}"
+          }
+        },
+        {
+          "name": "Staff open it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"the total is the sum of the lines\", () => { pm.expect(r.order.total_paise).to.eql(r.order.lines.reduce((s, x) => s + x.line_total_paise, 0)); });",
+                  "pm.collectionVariables.set(\"version\", r.order.version);",
+                  "pm.collectionVariables.set(\"total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"parts_total\", r.order.total_paise);",
+                  "pm.collectionVariables.set(\"part\", r.order.lines[0].part_id);",
+                  "pm.collectionVariables.set(\"line\", r.order.lines[0].id);",
+                  "pm.collectionVariables.set(\"customer\", r.order.customer_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}"
+          }
+        },
+        {
+          "name": "Nothing is left, so ask whether to wait",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"asks about waiting\", () => { pm.expect(r.offer.body).to.include(\"wait until it is back\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders/{{order}}/offer",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": {{version}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "The customer will wait",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"message\", require(\"uuid\").v4());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "X-Chat-Session",
+                "value": "{{session}}"
+              }
+            ],
+            "url": "{{base}}/api/chat/messages",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{message}}\",\n  \"text\": \"I'll wait, #{{order_no}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Stock arrives",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{part}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"stock_qty\": 20\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Staff are told it is back",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"in the alerts\", () => { pm.expect(r.now.map((a) => a.title).join()).to.include(\"Stock is back\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/alerts"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. The other staff pages",
+      "item": [
+        {
+          "name": "Overview",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/summary"
+          }
+        },
+        {
+          "name": "Stock",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts"
+          }
+        },
+        {
+          "name": "Payments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/payments"
+          }
+        },
+        {
+          "name": "Customers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/customers"
+          }
+        },
+        {
+          "name": "One customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/customers/{{customer}}"
+          }
+        },
+        {
+          "name": "Alerts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/alerts"
+          }
+        },
+        {
+          "name": "WhatsApp",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/whatsapp"
+          }
+        },
+        {
+          "name": "Orders still to pay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/orders?status=confirmed&only=unpaid"
+          }
+        },
+        {
+          "name": "The month's bills as a spreadsheet",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"month\", new Date(Date.now() + 19800000).toISOString().slice(0, 7));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"has this shop's bills\", () => { pm.expect(pm.response.text()).to.include(\"PD/\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/bills/{{month}}.csv"
+          }
+        },
+        {
+          "name": "The public price list hides costs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"no cost prices\", () => { pm.expect(pm.response.text()).to.not.include(\"cost_paise\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              }
+            ],
+            "url": "{{base}}/api/parts"
+          }
+        },
+        {
+          "name": "Add a part",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.collectionVariables.set(\"new_part\", r.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman test mirror\",\n  \"category\": \"body\",\n  \"price_paise\": 15000,\n  \"stock_qty\": 4\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change its price",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"saved\", () => { pm.expect(r.price_paise).to.eql(17500); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{new_part}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price_paise\": 17500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A price below ₹1 is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{new_part}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price_paise\": -5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Count a delivery in",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"4 + 6\", () => { pm.expect(r.stock_qty).to.eql(10); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/parts/{{new_part}}/stock",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"delivery\",\n  \"qty\": 6\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Someone leaves",
+      "item": [
+        {
+          "name": "Turn Kumar off",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/team/{{kumar}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Kumar's password stops at once",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-proxy-secret",
+                "value": "{{proxy_secret}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{kumar_password}}"
+              }
+            ],
+            "url": "{{base}}/api/staff/me"
+          }
+        }
+      ]
+    }
+  ]
+}

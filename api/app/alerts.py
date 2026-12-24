@@ -15,6 +15,7 @@ from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
 from .config import Settings
+from .orders import SHORT
 
 log = logging.getLogger("parts_desk")
 EVERY_SECONDS = 300
@@ -55,6 +56,8 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
     late = conn.execute("""
         SELECT count(*) AS n, max(order_no) AS newest, min(order_no) AS oldest FROM orders
         WHERE status = 'awaiting_approval'
+          AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id = orders.id
+                          AND f.status IN ('open', 'waiting'))
           AND created_at < now() - make_interval(mins => %s)""",
         (settings.alert_order_minutes,)).fetchone()
     if late["n"]:
@@ -65,7 +68,8 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
     silent = conn.execute("""
         SELECT count(*) AS n, max(o.order_no) AS newest,
                (array_agg(o.id::text ORDER BY o.order_no DESC))[1] AS id
-        FROM orders o WHERE o.status = 'collecting'
+        FROM orders o WHERE (o.status = 'collecting' OR EXISTS (
+            SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.status = 'open'))
           AND o.created_at > now() - interval '2 days' AND NOT EXISTS (
             SELECT 1 FROM messages m WHERE m.order_id = o.id
             AND m.created_at > now() - make_interval(mins => %s))""",
@@ -73,9 +77,19 @@ def find(conn: Connection, settings: Settings, sandbox: bool = False) -> list[di
     if silent["n"]:
         one = silent["n"] == 1
         add("silent", f"{silent['n']} {'customer has' if one else 'customers have'} not answered",
-            "The agent asked about their order over "
+            "They were asked about their order over "
             f"{settings.alert_order_minutes} minutes ago. Ask again or call them.",
             f"/shop?order={silent['id']}", silent["newest"])
+    back = conn.execute(f"""
+        SELECT count(*) AS n, max(o.order_no) AS newest,
+               (array_agg(o.id::text ORDER BY o.order_no DESC))[1] AS id
+        FROM orders o JOIN offers f ON f.order_id = o.id AND f.status = 'waiting'
+        WHERE o.status = 'awaiting_approval' AND NOT {SHORT}""").fetchone()  # noqa: S608
+    if back["n"]:
+        add("restocked", "Stock is back for "
+            f"{'an order' if back['n'] == 1 else str(back['n']) + ' orders'} that waited",
+            "The customer chose to wait. You can approve it now.",
+            f"/shop?order={back['id']}", back["newest"])
     replied = conn.execute("""
         SELECT count(*) AS n, max(m.seq) AS newest,
                (array_agg(o.id::text ORDER BY m.seq DESC))[1] AS id

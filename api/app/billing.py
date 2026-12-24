@@ -124,13 +124,34 @@ def _number(conn: Connection, kind: str, prefix: str, now: datetime) -> str:
 
 # Bills
 
-def _data(shop: dict, order_no: int, to: dict, lines: list[dict]) -> dict:
+def spread(amount: int, over: list[int]) -> list[int]:
+    """Share an amount in proportion, to the last paisa."""
+    shares, seen, given = [], 0, 0
+    for part in over:
+        seen += part
+        upto = amount * seen // sum(over)
+        shares.append(upto - given)
+        given = upto
+    return shares
+
+
+def _data(shop: dict, order_no: int, to: dict, lines: list[dict], discount: int = 0,
+          delivery: int = 0) -> dict:
+    """A discount lowers each line, and its tax. Delivery is taxed like the costliest part."""
+    shares = spread(discount, [x["total_paise"] for x in lines])
+    lines = [{**x, "total_paise": x["total_paise"] - off, "discount_paise": off}
+             for x, off in zip(lines, shares, strict=True)]
+    if delivery:
+        main = max(lines, key=lambda x: x["total_paise"])
+        lines.append({**main, "name": "Delivery", "qty": 1, "unit": "", "price_paise": delivery,
+                      "total_paise": delivery, "discount_paise": 0})
     mode = shop["tax_mode"]
     state = to.get("state") or shop["state"]
     rows = []
     for line in lines:
         row = {"name": line["name"], "qty": line["qty"], "unit": line["unit"],
                "price_paise": line["price_paise"], "total_paise": line["total_paise"],
+               "discount_paise": line["discount_paise"],
                "hsn": "" if mode == "none" else line["hsn"] or shop["hsn"]}
         if mode == "regular":
             rate = shop["gst_rate"] if line["gst_rate"] is None else float(line["gst_rate"])
@@ -141,7 +162,8 @@ def _data(shop: dict, order_no: int, to: dict, lines: list[dict]) -> dict:
                                           "logo")} | {"state": STATES[shop["state"]],
                                                       "state_code": shop["state"]},
             "to": {**to, "state_code": state, "state": STATES[state]},
-            "lines": rows, "total_paise": sum(r["total_paise"] for r in rows)}
+            "lines": rows, "discount_paise": discount,
+            "total_paise": sum(r["total_paise"] for r in rows)}
     if mode == "none":
         data["shop"]["gstin"] = ""
     if mode == "regular":
@@ -151,7 +173,8 @@ def _data(shop: dict, order_no: int, to: dict, lines: list[dict]) -> dict:
 
 def _for_order(conn: Connection, order_id) -> dict:
     order = conn.execute(f"""
-        SELECT o.order_no, o.total_paise, c.name, c.channel, c.bill_to, {PHONE} AS phone
+        SELECT o.order_no, o.discount_paise, o.delivery_paise,
+               c.name, c.channel, c.bill_to, {PHONE} AS phone
         FROM orders o JOIN customers c ON c.id = o.customer_id
         WHERE o.id = %s""", (order_id,)).fetchone()  # noqa: S608
     tax = {r["id"]: r for r in conn.execute("""
@@ -164,7 +187,8 @@ def _for_order(conn: Connection, order_id) -> dict:
         {"name": x["part_name"], "qty": x["qty"], "unit": x["unit"],
          "price_paise": x["unit_price_paise"], "total_paise": x["line_total_paise"],
          "hsn": tax[x["part_id"]]["hsn"], "gst_rate": tax[x["part_id"]]["gst_rate"]}
-        for x in get_lines(conn, order_id)])
+        for x in get_lines(conn, order_id)],
+        order["discount_paise"], order["delivery_paise"])
 
 
 def missing(conn: Connection, order: dict) -> str | None:
